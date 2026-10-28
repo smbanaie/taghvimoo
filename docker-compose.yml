@@ -1,0 +1,38 @@
+services:
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: timetable
+      POSTGRES_USER: timetable
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    secrets:
+      - db_password
+
+  app:
+    build: .
+    depends_on:
+      - db
+    environment:
+      DATABASE_URL: postgresql://timetable:${DB_PASSWORD}@db:5432/timetable
+      NEXTAUTH_SECRET_FILE: /run/secrets/nextauth_secret
+      SMS_PROVIDER: kavenegar
+      SMS_API_KEY_FILE: /run/secrets/sms_api_key
+    secrets:
+      - db_password
+      - nextauth_secret
+      - sms_api_key
+    ports:
+      - "3000:3000"
+
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt
+  nextauth_secret:
+    file: ./secrets/nextauth_secret.txt
+  sms_api_key:
+    file: ./secrets/sms_api_key.txt
+
+volumes:
+  db_data:

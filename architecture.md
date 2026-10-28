@@ -1,6 +1,8 @@
 # Architecture — time-table.ir (Persian Scheduling Platform)
 
-Full technical architecture for a Cal.com-like scheduling platform for Persian users, maintained as a fork of [calcom/cal.diy](https://github.com/calcom/cal.diy).
+Full technical architecture for a Cal.com-like scheduling platform for Persian users, built as an **independent codebase** (no upstream fork dependency).
+
+> **Reference:** The scheduling-engine concept was inspired by [calcom/cal.diy](https://github.com/calcom/cal.diy). This project does **not** depend on or fork cal.diy; it is an independent codebase. The original is noted here only as a point of reference.
 
 ---
 
@@ -17,7 +19,7 @@ flowchart TD
     SMS --> Provider[(Iranian SMS Gateway)]
     API --> Job[Background Jobs: reminders, OTP expiry]
     Job --> SMS
-    Upstream[calcom/cal.diy upstream] -. merge/pull .-> Fork[Your fork: persian-scheduler]
+    Upstream[Reference only: calcom/cal.diy] -. inspiration .-> Fork[Independent codebase: time-table.ir]
     Fork --> Deploy[Docker Compose Deploy]
 ```
 
@@ -35,7 +37,7 @@ flowchart TD
 | **Scheduling engine** | Availability rules, event types, booking creation, conflict detection | From Cal.diy; minimally modified |
 | **SMS adapter** | Provider-independent interface to Iranian gateways | Kavenegar, SMS.ir, FarazSms, Ghasedak |
 | **Job queue** | OTP expiry, booking reminders, duplicate prevention | Async; provider outage must not block booking |
-| **PostgreSQL** | Users, event types, availability, bookings, OTPs, SMS logs | Prisma ORM; upstream data model retained |
+| **PostgreSQL** | Users, event types, availability, bookings, OTPs, SMS logs | Prisma ORM; in-house data model |
 | **Admin dashboard** | Manage users, event types, booking logs, SMS config | Basic admin for MVP |
 
 ---
@@ -55,12 +57,12 @@ flowchart TD
 3. SMS sent via adapter; delivery logged (OTP itself not logged).
 4. User submits OTP → verify against hash → session issued.
 
-### Upstream sync flow
-1. `git fetch upstream` from `calcom/cal.diy`.
-2. Create `integration/upstream-update` branch, `git merge upstream/main`.
-3. Resolve conflicts in customization zones (SMS adapter, Jalali layer, RTL).
-4. Run test suite (booking, auth, date/time, SMS, migrations).
-5. Merge into `main`, tag release, deploy to production.
+### Release flow
+1. Build and test on a feature branch.
+2. Open a pull request; run the full regression suite.
+3. Deploy to staging and exercise real booking scenarios.
+4. Merge into `main`, tag a release, deploy to production.
+5. Keep the previous known-good image and a tested database recovery plan.
 
 ---
 
@@ -68,11 +70,10 @@ flowchart TD
 
 | Layer | Choice | Rationale |
 |-------|--------|-----------|
-| Core engine | Cal.diy fork | Proven booking engine; don't rebuild availability/conflict logic |
-| Framework | Next.js (App Router) | Matches Cal.diy; straightforward upstream merges |
-| Language | TypeScript | Type safety across tRPC/Prisma boundaries |
-| API | tRPC | Already used by Cal.diy; end-to-end types |
-| ORM / DB | Prisma + PostgreSQL | Retains upstream schema; indexes for booking conflicts |
+| Core engine | Independent Next.js scheduling engine | No upstream dependency; availability and booking logic built in-house for the Persian market |
+| Frontend | Next.js (App Router) | In-house RTL-friendly UI |
+| API | tRPC | Type-safe endpoints |
+| ORM / DB | Prisma + PostgreSQL | In-house data model |
 | Styling | Tailwind CSS | Fast RTL-friendly UI |
 | i18n | next-i18next / react-intl | Persian translations in localization files, not hardcoded |
 | Jalali dates | `jalaali-js` / `persian-date` | Presentation/input only; engine stays Gregorian |
@@ -379,56 +380,59 @@ volumes:
 
 ---
 
-## 12. Upstream Merge Policy (keep the fork maintainable)
+## 12. Maintainability Policy (in-house codebase)
 
 1. Keep SMS integrations behind a small provider interface.
 2. Avoid changing core availability/booking algorithms unless necessary.
 3. Keep Persian translations in the localization system (no hardcoded strings).
 4. Minimize modifications to shared UI components and database models.
 5. Pin production to tested commits/releases.
-6. Run booking/auth/date-time/SMS/migration tests before every upgrade.
-7. Review upstream security advisories and dependency updates each release.
+6. Run booking/auth/date-time/SMS/migration tests before every release.
+7. Review security advisories and dependency updates each release.
 
 ---
 
 ## 13. Repository Strategy & Customization Boundaries
 
-Keep the existing Cal.diy monorepo intact. Add a small number of clearly defined modules within its established package structure, rather than moving the entire application into a new directory hierarchy. Before implementing each module, inspect the current repository and reuse its existing extension points, authentication abstractions, localization framework, and booking event handlers. Avoid adding a parallel implementation when the codebase already provides an appropriate mechanism.
+This is an independent codebase with **no upstream dependency**. There is no `upstream` remote and no fork to maintain. All code is owned and maintained in-house.
+
+The [calcom/cal.diy](https://github.com/calcom/cal.diy) scheduling-engine concept is noted only as a reference; none of its code is used.
 
 ### Customization boundaries
 
+All of the following are built in-house as part of the independent codebase:
+
 | Customization | Boundary | Priority |
 |---------------|----------|----------|
-| Persian translations | Existing localization resources | P0 |
-| RTL and layout fixes | Shared UI and styling | P0 |
-| Jalali date adapter | Central date/calendar utilities | P0 |
+| Persian translations | `src/lib/translations/fa.ts` | P0 |
+| RTL and layout fixes | Shared UI and styling (`src/app/globals.css`, `src/components/ui`) | P0 |
+| Jalali date adapter | `src/lib/jalali/adapter.ts` | P0 |
 | SMS OTP authentication | Authentication and server-side OTP module | P0 |
 | SMS provider adapters | Isolated notification integration | P0 |
-| Booking notifications | Existing booking lifecycle hooks | P0 |
+| Booking notifications | Booking lifecycle hooks | P0 |
 | Landing page and branding | Website and shared UI | P1 |
 | Subscription and payment support | Separate product feature | Later |
 | Team scheduling | Evaluate only after MVP | Later |
 
 P0 = required for the initial release; P1 = desirable shortly afterward.
 
-### Suggested custom modules
-
-These are proposed module names, not claims about existing Cal.diy paths.
+### Directory layout (in-house)
 
 ```
-Existing Cal.diy monorepo
-├── Existing booking engine
-├── Existing database schema and migrations
-├── Existing integrations and UI
-└── Persian-specific additions
-    ├── localization/fa/
-    ├── calendar/jalali-adapter/
-    ├── auth/phone-otp/
-    ├── notifications/sms/
-    │   ├── provider-interface
-    │   ├── kavenegar-adapter
-    │   └── sms-ir-adapter
-    └── tests/persian-scheduling/
+time-table.ir/
+├── src/
+│   ├── app/                     # Next.js App Router (RTL pages)
+│   ├── components/ui/           # Shared UI (button, jalali-date-picker, ...)
+│   ├── lib/
+│   │   ├── jalali/              # Jalali presentation layer
+│   │   ├── translations/fa.ts   # Persian translations
+│   │   ├── sms/                 # Provider-independent SMS adapter
+│   │   └── auth.ts
+│   └── trpc/                    # Booking & availability procedures
+├── prisma/schema.prisma
+├── docker-compose.yml
+├── Dockerfile
+└── package.json
 ```
 
 ---
@@ -437,32 +441,13 @@ Existing Cal.diy monorepo
 
 | Branch | Role |
 |--------|------|
-| `upstream/main` | Original Cal.diy source (read-only remote) |
-| `main` | Your reviewed, deployable product baseline |
+| `main` | Reviewed, deployable product baseline |
 | `feature/*` | Isolated product changes |
-| `integration/upstream-*` | Upstream updates and conflict resolution |
 | `release/*` | Optional stabilization branches for larger releases |
 
-Use small commits and avoid long-lived divergence from upstream. When possible, contribute generic fixes (e.g., date-formatting or notification abstractions) back to Cal.diy, while retaining product-specific behavior in your own fork.
+There is no `upstream` remote and no upstream merge workflow. Use small commits on feature branches, then merge into `main` after review and testing.
 
-Add the original repository as an `upstream` remote:
-
-```bash
-git remote add upstream https://github.com/calcom/cal.diy.git
-git fetch upstream
-```
-
-For each upstream release you adopt:
-
-```bash
-git switch main
-git switch -c integration/upstream-update
-git fetch upstream
-git merge upstream/main
-# resolve conflicts, run tests, then merge into main
-```
-
-Pin production deployments to tested commits/releases, not automatically to every upstream change.
+Pin production deployments to tested commits/releases.
 
 ---
 
@@ -556,13 +541,13 @@ Do not add a custom exclusion constraint blindly: the existing schema may suppor
 
 ---
 
-## 17. CI/CD & Upstream Synchronization
+## 17. CI/CD
 
-Use GitHub Actions (or equivalent) to run checks for both your own code and every proposed upstream update.
+Use GitHub Actions (or equivalent) to run checks for every proposed change.
 
 ### CI pipeline
 
-1. **Pull request** — review custom changes and upstream merges.
+1. **Pull request** — review custom changes.
 2. **Static checks** — lint, type checks, formatting, dependency checks.
 3. **Automated tests** — unit, OTP security, booking and calendar integration.
 4. **Build** — compile and produce an immutable container image.
@@ -576,7 +561,7 @@ Use GitHub Actions (or equivalent) to run checks for both your own code and ever
 | Unit tests | Date conversions, phone normalization, OTP expiry |
 | Integration tests | PostgreSQL transactions, SMS adapters, booking lifecycle |
 | End-to-end tests | Sign-up, verify phone, publish availability, complete booking |
-| Regression tests | Existing booking engine and calendar behavior after upstream updates |
+| Regression tests | Existing booking engine and calendar behavior after changes |
 | Security checks | Dependency vulnerabilities, leaked secrets, authorization failures |
 | Migration tests | Upgrade from previous production schema; verify rollback strategy |
 
@@ -622,7 +607,7 @@ Pin dependencies and container images to immutable versions/digests. Avoid `late
 - [ ] Reproducible build and versioned container image
 - [ ] Staging environment with production-like configuration
 - [ ] Migration and rollback/recovery runbook
-- [ ] Reviewed upstream update and vulnerability response process
+- [ ] Reviewed change and vulnerability response process
 
 For an Iranian audience, also verify SMS gateway reachability, domain and TLS renewal, outbound connectivity to calendar providers, and payment/email providers if added later. Assess jurisdiction, hosting location, personal-data obligations, and contractual requirements before launch — do not assume the open-source license covers them.
 
@@ -640,7 +625,7 @@ Avoid logging OTP codes or full booking payloads. Use correlation IDs and saniti
 
 ## 19. Implementation Roadmap (8–12 Weeks)
 
-Planning estimate for a small, experienced team, assuming the upstream scheduling engine can be adapted without major architectural changes. Not a delivery guarantee; calendar localization and replacing authentication can materially change scope.
+Planning estimate for a small, experienced team, building the scheduling engine in-house (no upstream fork to adapt). Not a delivery guarantee; calendar localization and authentication can materially change scope.
 
 | Phase | Duration | Deliverable |
 |-------|----------|-------------|
@@ -660,32 +645,32 @@ Before committing to the full roadmap, build a thin **vertical prototype** demon
 3. Another user books an available slot through a public page.
 4. Both parties receive the correct notification, and concurrent booking attempts cannot create invalid reservations.
 
-If those four flows work without invasive changes to Cal.diy's core, the fork is a promising foundation.
+If those four flows work without invasive changes, the independent codebase is a promising foundation.
 
 ### Key risks & mitigations
 
 | Risk | Mitigation |
 |------|------------|
-| Upstream changes repeatedly break customizations | Small custom patch set, regression tests, scheduled integration |
+| Custom scheduling logic has bugs | Regression tests, concurrency tests, booking conflict tests |
 | Existing authentication assumes email/password | Audit the user/session model before selecting the OTP implementation |
 | Jalali dates cause incorrect bookings | Centralized conversion layer and time-zone regression tests |
 | SMS provider outage | Durable queue, bounded retries, operational alerting |
 | Double booking | Transactional booking validation and concurrency tests |
-| Open-source project is not production-supported | Own security review, release process, backups, and maintenance budget |
+| No production-supported upstream | Own security review, release process, backups, and maintenance budget |
 | SaaS features exceed the available codebase | Validate account isolation, billing needs, quotas, team features before expanding scope |
 
 ### Final technical decisions (proposed baseline)
 
-- **Application:** Cal.diy fork, retaining the existing monorepo and scheduling engine.
+- **Application:** Independent Next.js scheduling engine (no upstream fork; in-house monorepo).
 - **Architecture:** Modular monolith.
 - **Frontend:** Persian-first RTL, Jalali date presentation, responsive design.
-- **Authentication:** SMS OTP, reusing existing session infrastructure where feasible.
+- **Authentication:** SMS OTP, in-house session infrastructure.
 - **Messaging:** Provider-independent adapter, initially one Iranian gateway.
 - **Database:** PostgreSQL, additive migrations, tested booking consistency.
 - **Jobs:** Durable asynchronous notifications with retry and deduplication (PostgreSQL-backed initially).
 - **Deployment:** Docker images, CI/CD, staging, monitored production releases.
-- **Maintenance:** Scheduled upstream merges, dependency/security review, automated regression tests.
+- **Maintenance:** Dependency/security review, automated regression tests (no upstream merges).
 
-**Before implementation begins:** decide explicitly whether you are prepared to maintain a commercial service on top of a project whose maintainers recommend it for non-production use. If yes, proceed with the validation phase and assign clear ownership for security and upstream maintenance. If not, evaluate a commercially supported option before building custom features.
+**Before implementation begins:** decide explicitly whether you are prepared to own the full maintenance burden of an independent scheduling service (security, release process, backups). If yes, proceed with Phase 0 and assign clear ownership. If not, evaluate a commercially supported option before building custom features.
 
-**First engineering task:** a focused audit of the current Cal.diy authentication flow, localization framework, booking transaction logic, and database schema. That audit tells you where to extend the code and where a deeper refactor may be unavoidable.
+**First engineering task:** a focused audit of the in-house authentication flow, localization framework, booking transaction logic, and database schema.

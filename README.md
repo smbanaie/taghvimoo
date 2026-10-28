@@ -1,6 +1,9 @@
 # time-table.ir — Persian Scheduling Platform
 
-A Cal.com-like scheduling and appointment-booking platform built for Persian users, with a Jalali calendar, right-to-left (RTL) interface, Iranian SMS phone verification, and shareable public booking pages. Built as a maintained fork of [calcom/cal.diy](https://github.com/calcom/cal.diy) so the core scheduling engine stays upstream-compatible.
+A Cal.com-like scheduling and appointment-booking platform built for Persian users, with a Jalali calendar, right-to-left (RTL) interface, Iranian SMS phone verification, and shareable public booking pages.
+
+> **Reference:** The scheduling-engine concept was inspired by [calcom/cal.diy](https://github.com/calcom/cal.diy). This project does **not** depend on or fork cal.diy; it is an independent codebase. The original is noted here only as a point of reference.
+
 
 ---
 
@@ -52,16 +55,16 @@ There is no simple, professional, Persian-native scheduling platform that combin
 
 | Layer | Choice | Rationale |
 |-------|--------|-----------|
-| Core engine | Cal.diy (fork of calcom/cal.diy) | Proven scheduling/booking engine; don't rebuild availability logic |
-| Frontend | Next.js, React | Matches Cal.diy stack; easy to merge upstream |
-| API layer | tRPC | Type-safe endpoints already used by Cal.diy |
-| ORM / DB | Prisma + PostgreSQL | Retains upstream data model wherever possible |
+| Core engine | Independent Next.js scheduling engine | No upstream dependency; availability and booking logic built in-house for the Persian market |
+| Frontend | Next.js, React | In-house RTL-friendly UI |
+| API layer | tRPC | Type-safe endpoints |
+| ORM / DB | Prisma + PostgreSQL | In-house data model |
 | Styling | Tailwind CSS | Rapid RTL-friendly UI development |
 | i18n | next-i18next / react-intl | Persian translations, not hardcoded strings |
 | Jalali dates | `jalaali-js` / `persian-date` | Presentation/input layer only; engine stays Gregorian |
 | SMS | iran-sms adapter (Kavenegar, SMS.ir, FarazSms, Ghasedak) | Provider-independent interface for Iranian gateways |
 | Deployment | Docker Compose | Controlled, repeatable deployments and rollbacks |
-| Auth | NextAuth / Cal.diy auth + SMS OTP | Phone-first authentication |
+| Auth | NextAuth + SMS OTP | Phone-first authentication |
 
 ---
 
@@ -83,7 +86,7 @@ There is no simple, professional, Persian-native scheduling platform that combin
 2. **Calendar:** Jalali dates throughout the Persian interface.
 3. **Sign-in:** Mobile number + SMS OTP.
 4. **Booking-page creators:** Individuals and freelancers (businesses/teams later).
-5. **Architecture:** Modular monolith — Next.js + Cal.diy fork + PostgreSQL; no Redis or separate notification microservice initially (PostgreSQL-backed job queue / outbox is sufficient).
+5. **Architecture:** Modular monolith — Next.js + in-house scheduling engine + PostgreSQL; no upstream dependency and no Redis or separate notification microservice initially (PostgreSQL-backed job queue / outbox is sufficient).
 6. **Database:** PostgreSQL system of record; additive migrations; booking revalidates availability at commit time.
 7. **SMS:** Start with one Iranian provider behind a provider-independent interface; add failover only after the abstraction is tested.
 
@@ -96,11 +99,10 @@ See `architecture.md` for the full technical architecture, database schema, API 
 
 > Placeholder — to be filled after Phase 1 scaffolding.
 >
-> 1. Fork `calcom/cal.diy` into `your-org/time-table-ir`.
-> 2. Add `upstream` remote: `git remote add upstream https://github.com/calcom/cal.diy.git`
-> 3. Copy `.env.example` → `.env`, fill PostgreSQL + SMS provider credentials.
-> 4. `docker compose up -d` to start Postgres + app.
-> 5. Run Prisma migrations: `npx prisma migrate dev`.
+> 1. Clone this repo: `git clone git@github.com:data-eng-agents/time-table.git`
+> 2. Copy `.env.example` → `.env`, fill PostgreSQL + SMS provider credentials.
+> 3. `docker compose up -d` to start Postgres + app.
+> 4. Run Prisma migrations: `npx prisma migrate dev`.
 
 ---
 
@@ -130,16 +132,24 @@ time-table.ir/
 
 ---
 
-## Keeping Upstream Updated
+## Persian Frontend References (CSS / Fonts / Styles)
 
-Maintain a **fork**, not a rewrite:
+These repositories were reviewed for Phase 1 RTL, font, and calendar styling:
 
-```bash
-git remote add upstream https://github.com/calcom/cal.diy.git
-git fetch upstream
-git switch -c integration/upstream-update
-git merge upstream/main
-# resolve conflicts, run tests, merge into main
-```
+| Repository | Stack | Use for |
+|------------|-------|---------|
+| [MiladJoodi/FarsiUI](https://github.com/MiladJoodi/FarsiUI) | React + Tailwind | Persian-first UI component library, RTL, Farsi text handling, numbers/dates/forms |
+| [MiladJoodi/Tripix-RTL](https://github.com/MiladJoodi/Tripix-RTL) | Next.js 16, React 19, Tailwind v4, Jalali | Persian booking platform reference, RTL layout |
+| [SepehrQorbani/react-persian-calendar](https://github.com/SepehrQorbani/react-persian-calendar) | React + Tailwind, Intl API | Persian calendar without third-party date libs |
+| [MehhdiMarzban/shadcn-persian-calendar](https://github.com/MehhdiMarzban/shadcn-persian-calendar) | React + shadcn + Tailwind | Persian (Jalali) date picker component |
+| [TabassomArgi/change-to-vazirmatn-and-rtl](https://github.com/TabassomArgi/change-to-vazirmatn-and-rtl) | Vazirmatn + RTL | Vazirmatn font + RTL text direction |
+| [farsi-ui/ui](https://github.com/farsi-ui/ui) | React + Tailwind | Farsi component library design system |
 
-Customizations (Persian localization, SMS adapter, branding) stay in small, reviewable commits isolated from the core availability/booking algorithms so future upstream merges remain manageable.
+**Font:** Vazirmatn (formerly Vazir) — Persian/Arabic typeface, used with Latin fallback.
+
+---
+
+## Upstream dependency
+
+This project has **no upstream dependency**. It is an independent codebase inspired by the scheduling-engine concept of [calcom/cal.diy](https://github.com/calcom/cal.diy), noted here only as a reference. There is no `upstream` remote to merge from, and no fork to maintain.
+

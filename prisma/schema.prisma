@@ -1,0 +1,115 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id            String    @id @default(uuid())
+  phoneNumber   String    @unique
+  name          String?
+  timezone      String    @default("Asia/Tehran")
+  locale        String    @default("fa")
+  email         String?   @unique
+  emailVerified Boolean   @default(false)
+  phoneVerified Boolean   @default(false)
+  imageUrl      String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  bookings      Booking[]
+  eventTypes    EventType[]
+  availability  Availability[]
+  busyTimes     BusyTime[]
+}
+
+model VerificationToken {
+  id        String   @id @default(uuid())
+  identifier String
+  token     String   // hashed OTP
+  expires   DateTime
+  createdAt DateTime @default(now())
+
+  @@index([identifier])
+  @@index([expires])
+}
+
+model EventType {
+  id              String   @id @default(uuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title           String
+  titleFa         String?
+  description     String?
+  descriptionFa   String?
+  duration        Int      // minutes
+  isActive        Boolean  @default(true)
+  bookingMinLead  Int      @default(60) // minutes
+  createdAt       DateTime @default(now())
+
+  bookings        Booking[]
+  @@index([userId])
+  @@index([isActive])
+}
+
+model Availability {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  weekday   Int      // 0 = Saturday (Iranian week start)
+  startTime String   // HH:MM
+  endTime   String   // HH:MM
+  isActive  Boolean  @default(true)
+
+  @@index([userId, weekday])
+}
+
+model BusyTime {
+  id       String   @id @default(uuid())
+  userId   String
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  startAt  DateTime
+  endAt    DateTime
+  reason   String?
+
+  @@index([userId, startAt, endAt])
+}
+
+model Booking {
+  id                String   @id @default(uuid())
+  eventTypeId       String
+  eventType         EventType @relation(fields: [eventTypeId], references: [id])
+  userId            String?
+  user              User?     @relation(fields: [userId], references: [id])
+  attendeeName      String
+  attendeePhone     String
+  attendeeEmail     String?
+  startTime         DateTime  // stored Gregorian/ISO
+  endTime           DateTime  // stored Gregorian/ISO
+  status            String    @default("pending") // pending, confirmed, cancelled, rescheduled
+  jalaliDateFa      String?   // display-only Jalali string
+  notes             String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([eventTypeId, startTime])
+  @@index([userId, status])
+  @@index([startTime, endTime]) // conflict detection
+  @@index([attendeePhone])
+}
+
+model SmsLog {
+  id         String   @id @default(uuid())
+  phone      String
+  provider   String   // kavenegar, sms_ir, farazsms, ghasedak
+  messageType String  // otp, confirmation, reminder, cancellation
+  status     String   // sent, failed, delivered
+  providerId String?
+  error      String?
+  createdAt  DateTime @default(now())
+
+  @@index([phone, createdAt])
+}
