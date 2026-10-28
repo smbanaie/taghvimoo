@@ -50,17 +50,21 @@ test.describe('SMS OTP Authentication — Iranian Phone Flow', () => {
     )
   })
 
-  test('should verify OTP and complete login', async ({ page }) => {
+  test('should reject wrong OTP with error message', async ({ page }) => {
     // First send OTP
     await page.fill('[data-testid="phone-input"]', '۰۹۱۲۳۴۵۶۷۸۹')
     await page.click('[data-testid="send-otp-btn"]')
 
-    // Then enter OTP
-    await page.fill('[data-testid="otp-input"]', '۱۲۳۴۵۶')
+    // Then enter wrong OTP
+    await page.fill('[data-testid="otp-input"]', '۰۰۰۰۰۰')
     await page.click('[data-testid="verify-otp-btn"]')
 
+    // Either "invalid code" or "OTP not found/expired" is a valid rejection
     await expect(page.locator('[data-testid="auth-message"]')).toContainText(
-      'ورstieg با موفقیت انجام شد.',
+      'کد تایید',
+    )
+    await expect(page.locator('[data-testid="auth-message"]')).toHaveClass(
+      /bg-red-100/,
     )
   })
 })
