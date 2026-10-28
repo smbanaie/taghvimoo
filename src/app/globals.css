@@ -36,6 +36,8 @@
     --ring: 221.2 83.2% 53.3%;
 
     --radius: 0.75rem;
+
+    --font-vazirmatn: 'Vazirmatn', system-ui, sans-serif;
   }
 
   .dark {

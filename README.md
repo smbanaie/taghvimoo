@@ -63,8 +63,9 @@ There is no simple, professional, Persian-native scheduling platform that combin
 | i18n | next-i18next / react-intl | Persian translations, not hardcoded strings |
 | Jalali dates | `jalaali-js` / `persian-date` | Presentation/input layer only; engine stays Gregorian |
 | SMS | iran-sms adapter (Kavenegar, SMS.ir, FarazSms, Ghasedak) | Provider-independent interface for Iranian gateways |
-| Deployment | Docker Compose | Controlled, repeatable deployments and rollbacks |
+| Testing | Playwright Test (E2E) | Landing page, auth, booking, Jalali date picker |
 | Auth | NextAuth + SMS OTP | Phone-first authentication |
+| Deployment | Docker Compose | Controlled, repeatable deployments and rollbacks |
 
 ---
 
