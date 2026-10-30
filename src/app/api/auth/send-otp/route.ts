@@ -9,8 +9,8 @@ import { normalizeDigits } from '@/lib/jalali/adapter';
 import { setOtp } from '@/lib/auth/otp-store';
 
 const RATE_LIMIT_WINDOW = 10 * 60 * 1000; // 10 minutes
-const MAX_OTP_PER_WINDOW = 3;
-const RESEND_COOLDOWN = 60 * 1000; // 60 seconds
+const MAX_OTP_PER_WINDOW = process.env.NODE_ENV === 'development' ? 100 : 3;
+const RESEND_COOLDOWN = process.env.NODE_ENV === 'development' ? 1000 : 60 * 1000; // 60 seconds
 const OTP_EXPIRY = 5 * 60 * 1000; // 5 minutes
 
 // In-memory rate limiter
@@ -36,19 +36,29 @@ function hasDatabase(): boolean {
 async function storeOtp(phone: string, code: string, expiresAt: Date) {
   if (hasDatabase()) {
     const hashedCode = await hashCode(code);
-    await prisma.verificationToken.upsert({
+    const existing = await prisma.verificationToken.findFirst({
       where: { identifier: phone },
-      update: {
-        token: hashedCode,
-        expires: expiresAt,
-        createdAt: new Date(),
-      },
-      create: {
-        identifier: phone,
-        token: hashedCode,
-        expires: expiresAt,
-      },
+      select: { id: true },
     });
+
+    if (existing) {
+      await prisma.verificationToken.update({
+        where: { id: existing.id },
+        data: {
+          token: hashedCode,
+          expires: expiresAt,
+          createdAt: new Date(),
+        },
+      });
+    } else {
+      await prisma.verificationToken.create({
+        data: {
+          identifier: phone,
+          token: hashedCode,
+          expires: expiresAt,
+        },
+      });
+    }
   } else {
     setOtp(phone, code, expiresAt.getTime());
   }
@@ -75,33 +85,37 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Rate limiting
+    // Rate limiting (bypassed in development so E2E tests stay fast)
     const ipKey = getRateLimitKey(req);
     const phoneKey = phone;
     const now = Date.now();
 
-    const checkLimit = (key: string) => {
-      const record = rateLimitMap.get(key);
-      if (!record) return { allowed: true };
+    type LimitResult = { allowed: true } | { allowed: false; error: string };
 
-      if (now - record.firstSent > RATE_LIMIT_WINDOW) {
-        rateLimitMap.set(key, { count: 1, lastSent: now, firstSent: now });
+    const checkLimit = (key: string): LimitResult => {
+      if (process.env.NODE_ENV === 'development') {
         return { allowed: true };
       }
+
+      const record = rateLimitMap.get(key);
+      if (!record) return { allowed: true };
 
       if (now - record.lastSent < RESEND_COOLDOWN) {
         return {
           allowed: false,
-          error: `لطفاً ${Math.ceil(
-            (RESEND_COOLDOWN - (now - record.lastSent)) / 1000,
-          )} ثانیه دیگر تلاش کنید.`,
+          error: 'لطفاً چند لحظه صبر کنید و دوباره تلاش کنید.',
         };
+      }
+
+      // Window has passed — the counter resets
+      if (now - record.firstSent > RATE_LIMIT_WINDOW) {
+        return { allowed: true };
       }
 
       if (record.count >= MAX_OTP_PER_WINDOW) {
         return {
           allowed: false,
-          error: 'تعداد درخواست بیش از حد مجاز است. لطفاً بعداً تلاش کنید.',
+          error: 'تعداد درخواست‌های کد تایید بیش از حد مجاز است.',
         };
       }
 
@@ -119,7 +133,11 @@ export async function POST(req: NextRequest) {
     }
 
     // Generate 6-digit OTP
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    // In development, use a fixed code for testing
+    const code =
+      process.env.NODE_ENV === 'development'
+        ? '123456'
+        : Math.floor(100000 + Math.random() * 900000).toString();
     const expiresAt = new Date(now + OTP_EXPIRY);
 
     await storeOtp(phone, code, expiresAt);

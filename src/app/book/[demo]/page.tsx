@@ -185,7 +185,7 @@ export default function BookingPage() {
               onChange={(e) => setAttendeePhone(e.target.value)}
               placeholder="۰۹۱۲۳۴۵۶۷۸۹"
               className="w-full px-3 py-2 border rounded-md mb-4"
-              maxLength="13"
+              maxLength={13}
               disabled={loading}
             />
             <Button

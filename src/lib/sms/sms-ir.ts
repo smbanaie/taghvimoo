@@ -1,7 +1,7 @@
 // src/lib/sms/sms-ir.ts
 // SMS.ir provider adapter (https://sms.ir)
 // Docs: https://sms.ir/docs
-import { SmsProvider, SmsConfig } from './provider';
+import type { SmsProvider, SmsConfig, SmsSendResult } from './provider';
 
 export class SmsIrProvider implements SmsProvider {
   name = 'sms_ir';
@@ -16,7 +16,7 @@ export class SmsIrProvider implements SmsProvider {
   async sendOtp(input: {
     phoneNumber: string;
     code: string;
-  }): Promise<{ providerMessageId?: string; error?: string }> {
+  }): Promise<SmsSendResult> {
     const { phoneNumber, code } = input;
 
     // SMS.ir uses a template-based system; code is sent as a parameter
@@ -61,7 +61,7 @@ export class SmsIrProvider implements SmsProvider {
     phoneNumber: string;
     template: string;
     variables: Record<string, string>;
-  }): Promise<{ providerMessageId?: string; error?: string }> {
+  }): Promise<SmsSendResult> {
     const { phoneNumber, variables } = input;
 
     try {

@@ -19,11 +19,7 @@ async function sendSms(phone: string, message: string): Promise<NotificationResu
   const normalized = phone.replace(/^0/, '+98 ').replace(/\s/g, '');
   try {
     const adapter = await getAdapter();
-    return adapter.sendMessage({
-      phoneNumber: normalized,
-      template: 'booking',
-      variables: { message },
-    });
+    return adapter.sendMessage(normalized, 'booking', { message });
   } catch (err) {
     console.warn('SMS provider not configured:', err);
     return { ok: false, error: 'SMS provider not configured' };

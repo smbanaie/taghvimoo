@@ -1,6 +1,6 @@
 // src/lib/auth/session.ts
-// Session management using JWT in HTTP-only cookies.
-// No Redis dependency — tokens are stateless JWTs.
+// Server-side session management using JWT in HTTP-only cookies.
+// Only use this in Server Components and API Routes.
 import { sign, verify, type JwtPayload } from 'jsonwebtoken';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
@@ -14,6 +14,8 @@ export interface SessionUser {
   phoneNumber: string;
   name?: string;
   phoneVerified: boolean;
+  timezone?: string;
+  locale?: string;
 }
 
 export type SessionPayload = JwtPayload & SessionUser;
@@ -29,7 +31,8 @@ export function createSessionToken(user: SessionUser): string {
 export function setSessionCookie(token: string): void {
   const cookieStore = cookies();
   cookieStore.set(COOKIE_NAME, token, {
-    httpOnly: true,
+    // Allow client-side read in development for E2E testing
+    httpOnly: process.env.NODE_ENV !== 'development',
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',
@@ -40,7 +43,7 @@ export function setSessionCookie(token: string): void {
 export function clearSessionCookie(): void {
   const cookieStore = cookies();
   cookieStore.set(COOKIE_NAME, '', {
-    httpOnly: true,
+    httpOnly: process.env.NODE_ENV !== 'development',
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',

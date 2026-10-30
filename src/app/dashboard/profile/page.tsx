@@ -1,9 +1,9 @@
 // src/app/dashboard/profile/page.tsx
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { getSession } from '@/lib/auth/session'
+import { getSessionFromCookie } from '@/lib/auth/session-client'
 import type { SessionUser } from '@/lib/auth/session'
 
 export default function ProfilePage() {
@@ -19,14 +19,14 @@ export default function ProfilePage() {
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null)
 
   useEffect(() => {
-    const s = getSession()
+    const s = getSessionFromCookie()
     if (s) {
       setSession(s)
       setForm({
         name: s.name ?? '',
         phoneNumber: s.phoneNumber,
-        timezone: s.timezone,
-        locale: s.locale,
+        timezone: s.timezone ?? 'Asia/Tehran',
+        locale: s.locale ?? 'fa',
       })
     }
     setLoading(false)

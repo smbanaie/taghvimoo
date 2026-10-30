@@ -23,9 +23,12 @@ export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
   const ip = getClientIp(request)
 
-  // 1. Rate limiting on sensitive endpoints
+  // 1. Rate limiting on sensitive endpoints (bypass in development for E2E testing)
   if (SENSITIVE_PATHS.some((p) => pathname.startsWith(p))) {
-    const limit = rateLimit(`sms:${ip}`, { windowMs: 60 * 1000, max: 10 })
+    const limit = rateLimit(`sms:${ip}`, {
+      windowMs: 60 * 1000,
+      max: process.env.NODE_ENV === 'development' ? 1000 : 10,
+    })
     if (!limit.allowed) {
       return NextResponse.json(
         { error: 'تعداد درخواست بیش از حد مجاز است. لطفاً بعداً تلاش کنید.' },
@@ -36,7 +39,10 @@ export function middleware(request: NextRequest) {
 
   // 2. Rate limiting on all API routes (general)
   if (pathname.startsWith('/api/')) {
-    const limit = rateLimit(`api:${ip}`, { windowMs: 60 * 1000, max: 100 })
+    const limit = rateLimit(`api:${ip}`, {
+      windowMs: 60 * 1000,
+      max: process.env.NODE_ENV === 'development' ? 1000 : 100,
+    })
     if (!limit.allowed) {
       return NextResponse.json(
         { error: 'نرخ درخواست بیش از حد مجاز است.' },

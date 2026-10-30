@@ -16,18 +16,31 @@ function hasDatabase(): boolean {
   return Boolean(process.env.DATABASE_URL);
 }
 
-async function findUserByPhone(phone: string) {
-  if (hasDatabase()) {
-    return prisma.user.findUnique({
-      where: { phoneNumber: phone },
-    });
-  }
-  return null;
+// Normalized user shape shared by the database and in-memory paths
+interface AppUser {
+  id: string;
+  phoneNumber: string;
+  name: string | null;
+  phoneVerified: boolean;
 }
 
-async function createUser(phone: string) {
+async function findUserByPhone(phone: string): Promise<AppUser | null> {
+  if (!hasDatabase()) return null;
+  const user = await prisma.user.findUnique({
+    where: { phoneNumber: phone },
+  });
+  if (!user) return null;
+  return {
+    id: user.id,
+    phoneNumber: user.phoneNumber,
+    name: user.name,
+    phoneVerified: user.phoneVerified,
+  };
+}
+
+async function createUser(phone: string): Promise<AppUser> {
   if (hasDatabase()) {
-    return prisma.user.create({
+    const user = await prisma.user.create({
       data: {
         phoneNumber: phone,
         phoneVerified: true,
@@ -35,6 +48,12 @@ async function createUser(phone: string) {
         timezone: 'Asia/Tehran',
       },
     });
+    return {
+      id: user.id,
+      phoneNumber: user.phoneNumber,
+      name: user.name,
+      phoneVerified: user.phoneVerified,
+    };
   }
   return {
     id: crypto.randomUUID(),
@@ -44,28 +63,41 @@ async function createUser(phone: string) {
   };
 }
 
-async function markPhoneVerified(phone: string) {
-  if (hasDatabase()) {
-    return prisma.user.update({
-      where: { phoneNumber: phone },
-      data: { phoneVerified: true },
-    });
-  }
-  return null;
+async function markPhoneVerified(phone: string): Promise<AppUser | null> {
+  if (!hasDatabase()) return null;
+  const user = await prisma.user.update({
+    where: { phoneNumber: phone },
+    data: { phoneVerified: true },
+  });
+  return {
+    id: user.id,
+    phoneNumber: user.phoneNumber,
+    name: user.name,
+    phoneVerified: user.phoneVerified,
+  };
 }
 
-async function getStoredOtp(phone: string) {
+interface StoredOtp {
+  token: string;
+  expiresAt: Date;
+}
+
+async function getStoredOtp(phone: string): Promise<StoredOtp | null> {
   if (hasDatabase()) {
-    return prisma.verificationToken.findUnique({
+    const record = await prisma.verificationToken.findFirst({
       where: { identifier: phone },
+      orderBy: { createdAt: 'desc' },
     });
+    return record ? { token: record.token, expiresAt: record.expires } : null;
   }
-  return getOtp(phone);
+
+  const record = getOtp(phone);
+  return record ? { token: record.code, expiresAt: new Date(record.expires) } : null;
 }
 
 async function deleteStoredOtp(phone: string) {
   if (hasDatabase()) {
-    await prisma.verificationToken.delete({ where: { identifier: phone } });
+    await prisma.verificationToken.deleteMany({ where: { identifier: phone } });
   } else {
     deleteOtp(phone);
   }
@@ -95,7 +127,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (new Date() > challenge.expires) {
+    if (new Date() > challenge.expiresAt) {
       await deleteStoredOtp(phone);
       return NextResponse.json(
         { error: 'کد تایید منقضی شده است. لطفاً دوباره درخواست دهید.' },
@@ -120,7 +152,7 @@ export async function POST(req: NextRequest) {
     if (!user) {
       user = await createUser(phone);
     } else if (!user.phoneVerified) {
-      user = await markPhoneVerified(phone);
+      user = (await markPhoneVerified(phone)) ?? { ...user, phoneVerified: true };
     }
 
     // Consume the challenge
@@ -137,7 +169,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      message: 'ورstieg با موفقیت انجام شد.',
+      message: 'ورود با موفقیت انجام شد.',
       user: {
         id: user.id,
         phoneNumber: user.phoneNumber,

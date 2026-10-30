@@ -73,7 +73,7 @@ export default function PhoneLoginPage() {
   return (
     <div className="max-w-md mx-auto p-6 text-right" data-testid="auth-page">
       <h1 className="text-2xl font-bold mb-6" data-testid="auth-title">
-        {step === 'phone' ? 'ورstieg با شماره همراه' : 'تایید کد'}
+        {step === 'phone' ? 'ورود با شماره همراه' : 'تایید کد'}
       </h1>
 
       {message && (
@@ -102,7 +102,7 @@ export default function PhoneLoginPage() {
               onChange={(e) => setPhone(e.target.value)}
               placeholder="۰۹۱۲۳۴۵۶۷۸۹"
               className="w-full px-3 py-2 border rounded-md mb-4"
-              maxLength="13"
+              maxLength={13}
               disabled={loading}
             />
             <Button type="submit" data-testid="send-otp-btn" className="w-full" disabled={loading}>
@@ -120,7 +120,7 @@ export default function PhoneLoginPage() {
               value={code}
               onChange={(e) => setCode(e.target.value)}
               placeholder="۱۲۳۴۵۶"
-              maxLength="6"
+              maxLength={6}
               className="w-full px-3 py-2 border rounded-md mb-4"
               disabled={loading}
             />

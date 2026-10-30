@@ -9,7 +9,7 @@ interface RateLimitRecord {
 const stores = new Map<string, RateLimitRecord>()
 
 const WINDOW_MS = 60 * 1000 // 1 minute
-const MAX_REQUESTS = 60 // per minute per IP
+const MAX_REQUESTS = process.env.NODE_ENV === 'development' ? 1000 : 60 // per minute per IP
 
 export function rateLimit(key: string, options?: { windowMs?: number; max?: number }): {
   allowed: boolean

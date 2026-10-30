@@ -1,7 +1,7 @@
 // src/lib/sms/kavenegar.ts
 // Kavenegar SMS provider adapter (https://kavenegar.com)
 // Docs: https://kavenegar.com/docs/rest.html
-import { SmsProvider, SmsConfig } from './provider';
+import type { SmsProvider, SmsConfig, SmsSendResult } from './provider';
 
 export class KavenegarProvider implements SmsProvider {
   name = 'kavenegar';
@@ -16,7 +16,7 @@ export class KavenegarProvider implements SmsProvider {
   async sendOtp(input: {
     phoneNumber: string;
     code: string;
-  }): Promise<{ providerMessageId?: string; error?: string }> {
+  }): Promise<SmsSendResult> {
     const { phoneNumber, code } = input;
     const message = `کد تایید شما: ${code}`;
 
@@ -31,7 +31,7 @@ export class KavenegarProvider implements SmsProvider {
     phoneNumber: string;
     template: string;
     variables: Record<string, string>;
-  }): Promise<{ providerMessageId?: string; error?: string }> {
+  }): Promise<SmsSendResult> {
     const { phoneNumber, variables } = input;
 
     // Build message from template variables

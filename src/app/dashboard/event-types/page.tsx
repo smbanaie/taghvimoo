@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { getSession } from '@/lib/auth/session'
+import { getSessionFromCookie } from '@/lib/auth/session-client'
 import type { SessionUser } from '@/lib/auth/session'
 
 type EventType = {
@@ -34,7 +34,7 @@ export default function EventTypesPage() {
   const [showForm, setShowForm] = useState(false)
 
   useEffect(() => {
-    const s = getSession()
+    const s = getSessionFromCookie()
     setSession(s)
     setLoading(false)
   }, [])

@@ -42,14 +42,23 @@ export async function POST(req: NextRequest) {
     let eventType: { id: string; title: string; titleFa?: string; isActive: boolean } | null = null;
 
     if (hasDb()) {
-      eventType = await prisma.eventType.findUnique({ where: { id: eventTypeId } });
+      const found = await prisma.eventType.findUnique({ where: { id: eventTypeId } });
+      eventType = found
+        ? {
+            id: found.id,
+            title: found.title,
+            titleFa: found.titleFa ?? undefined,
+            isActive: found.isActive,
+          }
+        : null;
     } else {
       // In-memory default event types
       const defaultEvents: Record<string, { title: string; titleFa?: string; isActive: boolean }> = {
         consultation: { title: 'مشاوره', titleFa: 'مشاوره', isActive: true },
         followup: { title: 'پیگیری', titleFa: 'پیگیری', isActive: true },
       };
-      eventType = defaultEvents[eventTypeId] ?? null;
+      const fallback = defaultEvents[eventTypeId];
+      eventType = fallback ? { id: eventTypeId, ...fallback } : null;
     }
 
     if (!eventType || !eventType.isActive) {

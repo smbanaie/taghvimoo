@@ -1,18 +1,26 @@
 // src/lib/sms/provider.ts
 // Provider-independent SMS adapter for Iranian gateways.
 // The application does not depend on any specific provider's SDK.
+import { KavenegarProvider } from './kavenegar';
+import { SmsIrProvider } from './sms-ir';
+
+export interface SmsSendResult {
+  ok: boolean;
+  providerMessageId?: string;
+  error?: string;
+}
 
 export interface SmsProvider {
   name: string;
   sendOtp(input: {
     phoneNumber: string;
     code: string;
-  }): Promise<{ providerMessageId?: string; error?: string }>;
+  }): Promise<SmsSendResult>;
   sendMessage(input: {
     phoneNumber: string;
     template: string;
     variables: Record<string, string>;
-  }): Promise<{ providerMessageId?: string; error?: string }>;
+  }): Promise<SmsSendResult>;
 }
 
 export interface SmsConfig {
@@ -20,12 +28,6 @@ export interface SmsConfig {
   apiKey: string;
   lineNumber?: string;
   from?: string;
-}
-
-export interface SmsSendResult {
-  ok: boolean;
-  providerMessageId?: string;
-  error?: string;
 }
 
 export class SmsAdapter {

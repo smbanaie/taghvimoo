@@ -6,7 +6,12 @@ export interface OtpChallenge {
   expires: number;
 }
 
-const store = new Map<string, OtpChallenge>();
+// Route handlers are bundled separately in dev, so module state is not always
+// shared. Pin the store to globalThis to keep one store per server process.
+const globalForOtp = globalThis as unknown as { __ttOtpStore?: Map<string, OtpChallenge> };
+
+const store: Map<string, OtpChallenge> =
+  globalForOtp.__ttOtpStore ?? (globalForOtp.__ttOtpStore = new Map());
 
 export function getOtp(phone: string): OtpChallenge | null {
   const record = store.get(phone);

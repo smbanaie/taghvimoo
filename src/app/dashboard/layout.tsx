@@ -1,23 +1,29 @@
 // src/app/dashboard/layout.tsx
 'use client'
 
-import { requireSession } from '@/lib/auth/session'
+import { getSessionFromCookie } from '@/lib/auth/session-client'
 import { useEffect, useState } from 'react'
+import type { SessionUser } from '@/lib/auth/session'
 
 export default function DashboardLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const [session, setSession] = useState<ReturnType<typeof requireSession> | null>(null)
+  const [session, setSession] = useState<SessionUser | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    // requireSession redirects if no session, so if we get here we're authenticated
-    const s = requireSession()
+    const s = getSessionFromCookie()
     setSession(s)
     setLoading(false)
   }, [])
 
   if (loading) return null
+
+  if (!session) {
+    document.cookie = 'tt_session=; path=/; max-age=0'
+    window.location.href = '/auth'
+    return null
+  }
 
   return (
     <div className="flex min-h-screen bg-gray-50 text-right rtl">
@@ -55,7 +61,6 @@ export default function DashboardLayout({
         <div className="mt-auto p-6 border-t border-gray-200">
           <button
             onClick={() => {
-              // Clear session cookie
               document.cookie = 'tt_session=; path=/; max-age=0'
               window.location.href = '/auth'
             }}

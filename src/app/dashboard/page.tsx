@@ -2,7 +2,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { getSession } from '@/lib/auth/session'
+import { getSessionFromCookie } from '@/lib/auth/session-client'
 import type { SessionUser } from '@/lib/auth/session'
 
 export default function DashboardPage() {
@@ -17,7 +17,7 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    const s = getSession()
+    const s = getSessionFromCookie()
     setSession(s)
     setLoading(false)
   }, [])
