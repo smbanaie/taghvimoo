@@ -34,6 +34,23 @@ test.describe('SMS OTP Authentication — Iranian Phone Flow', () => {
     await expect(page.locator('[data-testid="send-otp-btn"]')).toBeVisible()
   })
 
+  test('should accept English-digit Iranian phone number and advance to OTP step', async ({
+    page,
+  }) => {
+    await page.goto('/auth')
+    // English (ASCII) digits should be normalized and accepted
+    await page.fill('[data-testid="phone-input"]', '09123456789')
+    const responsePromise = page.waitForResponse('**/api/auth/send-otp')
+    await page.click('[data-testid="send-otp-btn"]')
+    await responsePromise
+    await expect(page.locator('[data-testid="auth-message"]')).toContainText(
+      'کد تایید ارسال شد.',
+    )
+    // Should advance to OTP step
+    await expect(page.locator('[data-testid="otp-input"]')).toBeVisible()
+    await expect(page.locator('[data-testid="send-otp-btn"]')).toBeHidden()
+  })
+
   test('should accept valid Iranian mobile number and advance to OTP step', async ({
     page,
   }) => {
