@@ -23,10 +23,10 @@ Real-world scenarios covered by Playwright tests in `tests/e2e/`.
 
 | # | Scenario | Steps | Expected Result |
 |---|----------|-------|-----------------|
-| 1 | Phone login page displays Persian labels | Go to `/auth` | Title: "ورstieg با شماره همراه"; label: "شماره همراه"; placeholder: "۰۹۱۲۳۴۵۶۷۸۹"; button: "ارسال کد تایید" |
+| 1 | Phone login page displays Persian labels | Go to `/auth` | Title: "ورود با شماره همراه"; label: "شماره همراه"; placeholder: "۰۹۱۲۳۴۵۶۷۸۹"; button: "ارسال کد تایید" |
 | 2 | Invalid phone number shows error | Enter `invalid`, click send | Error message: "شماره همراه معتبر نیست."; stays on phone step |
 | 3 | Valid Iranian mobile advances to OTP | Enter `۰۹۱۲۳۴۵۶۷۸۹`, click send | Success message: "کد تایید ارسال شد."; OTP input and "تایید و ورود" button appear |
-| 4 | OTP verification completes login | Send OTP, enter `۱۲۳۴۵۶`, click verify | Success message: "ورstieg با موفقیت انجام شد." |
+| 4 | OTP verification completes login | Send OTP, enter `۱۲۳۴۵۶`, click verify | Success message: "ورود با موفقیت انجام شد." |
 
 ---
 

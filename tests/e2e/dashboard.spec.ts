@@ -27,7 +27,10 @@ test.describe('Dashboard — Scenario 8', () => {
     if ((await bookingsTable.count()) > 0) {
       const tbodyText = await page.locator('tbody').textContent()
       if (tbodyText && !tbodyText.includes('هیچ نوبتی')) {
-        await expect(page.locator('tbody')).toContainText(/۱۴\d{2}\/\d{2}\/\d{2}/)
+        // Jalali date rendered with Persian digits, e.g. ۱۴۰۵/۰۸/۰۶
+        await expect(page.locator('tbody')).toContainText(
+          /[۰-۹]{4}\/[۰-۹]{2}\/[۰-۹]{2}/,
+        )
       }
     }
   })

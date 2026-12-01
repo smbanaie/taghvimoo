@@ -17,8 +17,8 @@ export function JalaliDatePicker({
   className,
   'data-testid': dataTestId,
 }: JalaliDatePickerProps) {
-  const [jalali, setJalali] = React.useState(
-    value ? toJalaliDisplay(value) : toJalaliDisplay(new Date()),
+  const [jalali, setJalali] = React.useState<ReturnType<typeof toJalaliDisplay> | null>(
+    value ? toJalaliDisplay(value) : null,
   )
 
   const handleChange = (next: Date) => {
@@ -28,21 +28,59 @@ export function JalaliDatePicker({
 
   return (
     <div
-      className={cn('flex flex-col gap-2', className)}
+      className={cn('flex flex-col gap-3', className)}
       data-testid={dataTestId ?? 'jalali-date-picker'}
     >
-      <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground" data-testid="jalali-date-display">
-        {PERSIAN_MONTHS[jalali.jm - 1]} {formatJalali(jalali)}
+      <div
+        className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3"
+        data-testid="jalali-date-display"
+      >
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white text-primary shadow-sm">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="h-5 w-5"
+            aria-hidden
+          >
+            <rect x="3" y="5" width="18" height="16" rx="3" />
+            <path d="M8 3v4M16 3v4M3 10h18" />
+          </svg>
+        </span>
+        <div className="min-w-0">
+          <p className="text-xs text-slate-500">تاریخ انتخاب‌شده</p>
+          <p
+            className={
+              jalali
+                ? 'truncate text-sm font-semibold text-slate-900'
+                : 'truncate text-sm font-medium text-slate-400'
+            }
+          >
+            {jalali
+              ? `${PERSIAN_MONTHS[jalali.jm - 1]} ${formatJalali(jalali)}`
+              : 'هنوز تاریخی انتخاب نشده است'}
+          </p>
+        </div>
       </div>
-      <input
-        type="date"
-        data-testid="jalali-date-input"
-        className="h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-        onChange={(e) => {
-          const d = new Date(e.target.value)
-          if (!isNaN(d.getTime())) handleChange(d)
-        }}
-      />
+
+      <div>
+        <label className="field-label" htmlFor="jalali-date-input">
+          انتخاب تاریخ
+        </label>
+        <input
+          id="jalali-date-input"
+          type="date"
+          data-testid="jalali-date-input"
+          className="field"
+          onChange={(e) => {
+            const d = new Date(e.target.value)
+            if (!isNaN(d.getTime())) handleChange(d)
+          }}
+        />
+      </div>
     </div>
   )
 }

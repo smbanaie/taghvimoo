@@ -57,8 +57,13 @@ test.describe('Public Booking Flow — Persian', () => {
       'انتخاب تاریخ و زمان',
     )
 
-    // Step 2: Select date
-    await page.fill('[data-testid="jalali-date-input"]', '2026-10-28')
+    // Step 2: Select date (a fresh day per run so re-runs don't hit the
+    // same slot, which the API correctly rejects as already booked)
+    const dayOffset = Math.floor(Math.random() * 300) + 30
+    const bookingDate = new Date(Date.UTC(2027, 0, 1) + dayOffset * 86400000)
+      .toISOString()
+      .slice(0, 10)
+    await page.fill('[data-testid="jalali-date-input"]', bookingDate)
     await page.click('[data-testid="continue-to-attendee"]')
     await expect(page.locator('[data-testid="attendee-title"]')).toHaveText(
       'اطلاعات مشترک',

@@ -9,6 +9,7 @@ const CSRF_EXEMPT_PATHS = [
   '/api/auth/send-otp',
   '/api/auth/verify-otp',
   '/api/bookings',
+  '/api/availability',
 ]
 const SENSITIVE_PATHS = ['/api/auth/send-otp', '/api/auth/verify-otp', '/api/bookings']
 

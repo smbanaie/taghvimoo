@@ -71,68 +71,121 @@ export default function PhoneLoginPage() {
   }, [phone, code])
 
   return (
-    <div className="max-w-md mx-auto p-6 text-right" data-testid="auth-page">
-      <h1 className="text-2xl font-bold mb-6" data-testid="auth-title">
-        {step === 'phone' ? 'ورود با شماره همراه' : 'تایید کد'}
-      </h1>
+    <div className="relative flex min-h-screen flex-col bg-[#FAFAF8]" data-testid="auth-page">
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-[radial-gradient(60%_70%_at_50%_0%,rgba(37,99,235,0.14),transparent_75%)]" />
 
-      {message && (
-        <div
-          data-testid="auth-message"
-          className={`p-3 rounded mb-4 ${
-            message.type === 'success'
-              ? 'bg-green-100 text-green-800 border border-green-200'
-              : 'bg-red-100 text-red-800 border border-red-200'
-          }`}
-        >
-          {message.text}
-        </div>
-      )}
+      <header className="relative mx-auto flex h-20 w-full max-w-5xl items-center justify-between px-4 sm:px-6">
+        <a href="/" className="flex items-center gap-2.5">
+          <span className="grid h-9 w-9 place-items-center rounded-xl bg-primary text-sm font-bold text-white">
+            ت
+          </span>
+          <span className="text-base font-bold text-slate-900">
+            time-table<span className="text-primary">.ir</span>
+          </span>
+        </a>
+        <a className="text-sm font-medium text-slate-600 hover:text-slate-900" href="/">
+          بازگشت به خانه
+        </a>
+      </header>
 
-      <form onSubmit={step === 'phone' ? handleSendOtp : handleVerifyOtp}>
-        {step === 'phone' ? (
-          <>
-            <label className="block text-sm font-medium mb-2" data-testid="phone-label">
-              شماره همراه
-            </label>
-            <input
-              type="tel"
-              data-testid="phone-input"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="۰۹۱۲۳۴۵۶۷۸۹"
-              className="w-full px-3 py-2 border rounded-md mb-4"
-              maxLength={13}
-              disabled={loading}
-            />
-            <Button type="submit" data-testid="send-otp-btn" className="w-full" disabled={loading}>
-              {loading ? 'در حال ارسال...' : 'ارسال کد تایید'}
-            </Button>
-          </>
-        ) : (
-          <>
-            <label className="block text-sm font-medium mb-2" data-testid="otp-label">
-              کد تایید ۶ رقمی
-            </label>
-            <input
-              type="text"
-              data-testid="otp-input"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              placeholder="۱۲۳۴۵۶"
-              maxLength={6}
-              className="w-full px-3 py-2 border rounded-md mb-4"
-              disabled={loading}
-            />
-            <Button type="submit" data-testid="verify-otp-btn" className="w-full" disabled={loading}>
-              {loading ? 'در حال تایید...' : 'تایید و ورود'}
-            </Button>
-            <p className="text-sm text-muted-foreground mt-3 text-center" data-testid="otp-help">
-              کد ۶ رقمی از طریق پیامک ارسال شده است.
+      <main className="relative flex flex-1 items-center justify-center px-4 py-10">
+        <div className="w-full max-w-md">
+          <div className="surface p-7 sm:p-8">
+            <h1 className="text-2xl font-bold text-slate-900" data-testid="auth-title">
+              {step === 'phone' ? 'ورود با شماره همراه' : 'تایید کد'}
+            </h1>
+            <p className="mt-2 text-sm leading-7 text-slate-500">
+              {step === 'phone'
+                ? 'شماره همراه خود را وارد کنید تا کد تایید پیامک شود.'
+                : 'کد شش‌رقمی پیامک‌شده را وارد کنید.'}
             </p>
-          </>
-        )}
-      </form>
+
+            {message && (
+              <div
+                data-testid="auth-message"
+                className={`mt-5 rounded-xl border p-3 text-sm ${
+                  message.type === 'success'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-red-200 bg-red-100 text-red-800'
+                }`}
+              >
+                {message.text}
+              </div>
+            )}
+
+            <form
+              onSubmit={step === 'phone' ? handleSendOtp : handleVerifyOtp}
+              className="mt-6 space-y-5"
+            >
+              {step === 'phone' ? (
+                <>
+                  <div>
+                    <label className="field-label" data-testid="phone-label">
+                      شماره همراه
+                    </label>
+                    <input
+                      type="tel"
+                      data-testid="phone-input"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="۰۹۱۲۳۴۵۶۷۸۹"
+                      className="field text-center tracking-[0.15em]"
+                      maxLength={13}
+                      disabled={loading}
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    data-testid="send-otp-btn"
+                    className="w-full"
+                    size="lg"
+                    disabled={loading}
+                  >
+                    {loading ? 'در حال ارسال...' : 'ارسال کد تایید'}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <label className="field-label" data-testid="otp-label">
+                      کد تایید ۶ رقمی
+                    </label>
+                    <input
+                      type="text"
+                      data-testid="otp-input"
+                      value={code}
+                      onChange={(e) => setCode(e.target.value)}
+                      placeholder="۱۲۳۴۵۶"
+                      maxLength={6}
+                      className="field text-center text-lg tracking-[0.5em]"
+                      disabled={loading}
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    data-testid="verify-otp-btn"
+                    className="w-full"
+                    size="lg"
+                    disabled={loading}
+                  >
+                    {loading ? 'در حال تایید...' : 'تایید و ورود'}
+                  </Button>
+                  <p
+                    className="text-center text-xs leading-6 text-slate-500"
+                    data-testid="otp-help"
+                  >
+                    کد ۶ رقمی از طریق پیامک ارسال شده است.
+                  </p>
+                </>
+              )}
+            </form>
+          </div>
+
+          <p className="mt-6 text-center text-xs text-slate-400">
+            با ورود، شرایط استفاده و حریم خصوصی time-table.ir را می‌پذیرید.
+          </p>
+        </div>
+      </main>
     </div>
   )
 }

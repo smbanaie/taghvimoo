@@ -70,66 +70,65 @@ export default function EventTypesPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">انواع رویداد</h1>
-          <p className="text-gray-600">انواع خدمات را که ارائه می‌دهید تعریف کنید.</p>
+          <p className="eyebrow">خدمات</p>
+          <h1 className="mt-2 text-2xl font-bold text-slate-900">انواع رویداد</h1>
+          <p className="mt-1 text-sm text-slate-500">انواع خدمات را که ارائه می‌دهید تعریف کنید.</p>
         </div>
-        <Button onClick={handleAdd}>
-          افزودن نوع رویداد
-        </Button>
+        <Button onClick={handleAdd}>افزودن نوع رویداد</Button>
       </div>
 
       {showForm && (
-        <div className="bg-white rounded-lg border border-gray-200 shadow-sm p-6">
-          <h2 className="text-lg font-semibold mb-4">{editingId ? 'ویرایش رویداد' : 'افزودن نوع رویداد جدید'}</h2>
-          <form onSubmit={(e) => { e.preventDefault(); handleSave() }} className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="surface p-5 sm:p-6">
+          <h2 className="text-base font-semibold text-slate-900">{editingId ? 'ویرایش رویداد' : 'افزودن نوع رویداد جدید'}</h2>
+          <form onSubmit={(e) => { e.preventDefault(); handleSave() }} className="mt-5 space-y-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div>
-                <label className="block text-sm font-medium mb-1">عنوان</label>
+                <label className="field-label">عنوان</label>
                 <input
                   value={form.title}
                   onChange={(e) => setForm({ ...form, title: e.target.value })}
                   placeholder="مثال: مشاوره"
-                  className="w-full px-3 py-2 border rounded-md"
+                  className="field"
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium mb-1">عنوان فارسی</label>
+                <label className="field-label">عنوان فارسی</label>
                 <input
                   value={form.titleFa}
                   onChange={(e) => setForm({ ...form, titleFa: e.target.value })}
                   placeholder="مثال: مشاوره"
-                  className="w-full px-3 py-2 border rounded-md"
+                  className="field"
                 />
               </div>
             </div>
             <div>
-              <label className="block text-sm font-medium mb-1">توضیحات</label>
+              <label className="field-label">توضیحات</label>
               <textarea
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
                 rows={2}
-                className="w-full px-3 py-2 border rounded-md"
+                className="field h-auto py-2.5"
               />
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div>
-                <label className="block text-sm font-medium mb-1">مدت (دقیقه)</label>
+                <label className="field-label">مدت (دقیقه)</label>
                 <input
                   type="number"
                   value={form.duration}
                   onChange={(e) => setForm({ ...form, duration: parseInt(e.target.value) || 30 })}
-                  className="w-full px-3 py-2 border rounded-md"
+                  className="field"
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium mb-1">حداقل زمان قبل از رزرو (دقیقه)</label>
+                <label className="field-label">حداقل زمان قبل از رزرو (دقیقه)</label>
                 <input
                   type="number"
                   value={form.bookingMinLead}
                   onChange={(e) => setForm({ ...form, bookingMinLead: parseInt(e.target.value) || 60 })}
-                  className="w-full px-3 py-2 border rounded-md"
+                  className="field"
                 />
               </div>
             </div>
@@ -143,35 +142,35 @@ export default function EventTypesPage() {
         </div>
       )}
 
-      <div className="bg-white rounded-lg border border-gray-200 shadow-sm overflow-hidden">
-        <table className="w-full text-left text-right">
-          <thead>
-            <tr className="bg-gray-50 text-gray-600 text-sm">
-              <th className="px-6 py-3">عنوان</th>
-              <th className="px-6 py-3">مدت</th>
-              <th className="px-6 py-3">حداقل پیش‌イズвестие</th>
-              <th className="px-6 py-3">وضعیت</th>
-              <th className="px-6 py-3 text-center">عملیات</th>
+      <div className="table-shell overflow-x-auto">
+        <table className="w-full">
+          <thead className="table-head">
+            <tr>
+              <th className="px-5 py-3 text-right font-medium">عنوان</th>
+              <th className="px-5 py-3 text-right font-medium">مدت</th>
+              <th className="px-5 py-3 text-right font-medium">حداقل پیش‌بینی</th>
+              <th className="px-5 py-3 text-right font-medium">وضعیت</th>
+              <th className="px-5 py-3 text-center font-medium">عملیات</th>
             </tr>
           </thead>
           <tbody>
             {eventTypes.map((et) => (
-              <tr key={et.id} className="border-b border-gray-100">
-                <td className="px-6 py-4">{et.titleFa || et.title}</td>
-                <td className="px-6 py-4">{et.duration} دقیقه</td>
-                <td className="px-6 py-4">{et.bookingMinLead} دقیقه</td>
-                <td className="px-6 py-4">
-                  <span className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-xs font-medium ${et.isActive ? 'bg-green-50 text-green-700' : 'bg-gray-50 text-gray-700'}`}>
+              <tr key={et.id} className="table-row">
+                <td className="px-5 py-4 font-medium text-slate-900">{et.titleFa || et.title}</td>
+                <td className="px-5 py-4 text-slate-600">{et.duration} دقیقه</td>
+                <td className="px-5 py-4 text-slate-600">{et.bookingMinLead} دقیقه</td>
+                <td className="px-5 py-4">
+                  <span className={`status-pill ${et.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
                     {et.isActive ? 'فعال' : 'غیرفعال'}
                   </span>
                 </td>
-                <td className="px-6 py-4 text-center">
+                <td className="px-5 py-4 text-center">
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
                     onClick={() => handleEdit(et)}
-                    className="mr-2"
+                    className="ml-2"
                   >
                     ویرایش
                   </Button>

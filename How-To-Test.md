@@ -43,6 +43,7 @@ Open a browser and visit:
 | Landing | `/` | Persian RTL home page with demo button |
 | Login / OTP | `/auth` | Phone-number OTP auth |
 | Dashboard | `/dashboard` | Booking stats + recent bookings |
+| Availability | `/dashboard/availability` | Weekly availability grid |
 | Event types | `/dashboard/event-types` | Manage bookable services |
 | Bookings | `/dashboard/bookings` | View / cancel / reschedule bookings |
 | Profile | `/dashboard/profile` | Edit name, phone, timezone, language |
@@ -104,10 +105,10 @@ Follow these flows end-to-end in the browser. All UI text is Persian.
 ### Journey C — Set weekly availability (Scenario 3)
 
 1. Go to `/dashboard/availability`.
-2. Select **شنبه** (Saturday), set `09:00` → `17:00`, click **افزودن availability**.
+2. Select **شنبه** (Saturday) in the weekly grid, set `09:00` → `17:00`, click **افزودن بازه زمانی**.
 3. Confirm the row `شنبه 09:00–17:00` appears.
 4. Repeat for **دوشنبه** (Monday) `10:00` → `16:00`.
-5. Toggle Saturday to **غیرفعال** and confirm the status changes.
+5. Click **غیرفعال کردن** on the Saturday row and confirm the status changes to **غیرفعال**.
 
 ### Journey D — Public booking flow (Scenarios 4 & 5)
 
@@ -205,8 +206,8 @@ The repo also includes production-ready files you can review:
 
 - `src/middleware.ts` — rate limiting, secure headers, CSP, CSRF
 - `src/lib/security/rate-limit.ts` / `csrf.ts`
-- `scripts/backup.sh` — database backup script
+- `scripts/backup-db.sh` — database backup script
 - `.github/workflows/` — CI/CD pipeline
-- `LAUNCH_CHECKLIST.md` / `DB_MIGRATION_RUNBOOK.md` — ops runbooks
+- `docs/LAUNCH_CHECKLIST.md` / `docs/DB_MIGRATION_RUNBOOK.md` — ops runbooks
 
 See `user-scenarios.md` for the full 10-scenario acceptance criteria and test-to-scenario mapping.

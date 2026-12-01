@@ -12,17 +12,19 @@ test.describe('Weekly Availability — Scenario 3', () => {
   test('should configure weekly availability for Saturday', async ({ page }) => {
     await page.goto('/dashboard')
 
-    const availabilityLink = page.locator(
-      'a[href*="availability"], a:has-text("ساعت کار"), a:has-text("availability")',
-    )
+    // Role queries skip the mobile nav that is hidden at desktop width
+    const availabilityLink = page.getByRole('link', { name: 'ساعت کار' })
 
     if ((await availabilityLink.count()) > 0) {
       await availabilityLink.first().click()
       await expect(page.locator('h1')).toContainText('ساعت کار')
 
-      await page.click('text=شنبه')
-      await page.fill('input[type="time"]:first-of-type', '09:00')
-      await page.fill('input[type="time"]:nth-of-type(2)', '17:00')
+      await page
+        .locator('[data-testid="weekly-grid"] button')
+        .filter({ hasText: /^شنبه/ })
+        .click()
+      await page.fill('#start-time', '09:00')
+      await page.fill('#end-time', '17:00')
       await page.click('button:has-text("افزودن")')
 
       await expect(page.locator('tbody tr')).toContainText('شنبه')

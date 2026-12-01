@@ -35,7 +35,6 @@ Thumbs.db
 *.swo
 
 # Misc
-package-lock.json
 coverage/
 
 # Test artifacts

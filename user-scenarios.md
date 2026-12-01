@@ -12,14 +12,14 @@ Ten real-world user journeys covering the complete Persian scheduling SaaS exper
 
 **Steps:**
 1. Navigate to `https://timetable.ir/auth`
-2. Observe Persian page title: "ورstieg با شماره همراه"
+2. Observe Persian page title: "ورود با شماره همراه"
 3. Enter a valid Iranian mobile number: `۰۹۱۲۳۴۵۶۷۸۹`
 4. Click "ارسال کد تایید"
 5. Observe success message: "کد تایید ارسال شد."
 6. Form switches to OTP input step with label "کد تایید ۶ رقمی"
 7. Enter a valid 6-digit OTP: `۱۲۳۴۵۶`
 8. Click "تایید و ورود"
-9. Observe success message: "ورstieg با موفقیت انجام شد."
+9. Observe success message: "ورود با موفقیت انجام شد."
 10. Redirected to `/dashboard`
 
 **Acceptance criteria:**
@@ -44,7 +44,7 @@ Ten real-world user journeys covering the complete Persian scheduling SaaS exper
 3. Click "افزودن نوع رویداد"
 4. Fill form:
    - Title: "مشاوره careers"
-   - Title (Persian): "مشاوره ک infinite"
+   - Title (Persian): "مشاوره شغلی"
    - Description: "جلسه مشاوره ۳۰ دقیقه‌ای برای نقشه‌راه شغلی"
    - Duration: `30` minutes
    - Minimum lead time: `60` minutes
@@ -73,7 +73,7 @@ Ten real-world user journeys covering the complete Persian scheduling SaaS exper
 2. Observe weekly availability grid (days: شنبه through جمعه)
 3. Select "شنبه" (Saturday)
 4. Set start time: `09:00`, end time: `17:00`
-5. Click "افزودن availability"
+5. Click "افزودن بازه زمانی"
 6. Observe Saturday availability row: 09:00–17:00, effective
 7. Repeat for "دوشنبه" (Monday) 10:00–16:00
 8. Observe both rows in the availability table
@@ -99,8 +99,8 @@ Ten real-world user journeys covering the complete Persian scheduling SaaS exper
 **Steps:**
 1. Navigate to `https://timetable.ir/ahmad`
 2. Observe host name: "دکتر احمد احمدی" and title "متخصص مشاوره"
-3. Observe event types listed: "مشاوره 초기" (30 min, free)
-4. Click event type "مشاوره 초기"
+3. Observe event types listed: "مشاوره اولیه" (30 min, free)
+4. Click event type "مشاوره اولیه"
 5. Jalali date picker displays current Jalali date (e.g., ۱۴۰۵/۰۸/۰۶)
 6. Select a future Jalali date (e.g., ۱۴۰۵/۰۸/۱۵)
 7. Available time slots appear (generated from host's availability)
@@ -132,7 +132,7 @@ Ten real-world user journeys covering the complete Persian scheduling SaaS exper
 
 **Steps:**
 1. After booking confirmation, check SMS provider log (dev mode shows code)
-2. Or check `/dashboard/sms-logs` (admin view)
+2. Or inspect the server console / SMS provider log
 3. Verify SMS record exists:
    - Phone: `+98 9123456788`
    - Type: `confirmation`
@@ -146,7 +146,7 @@ Ten real-world user journeys covering the complete Persian scheduling SaaS exper
 - Message contains Persian text with booking details
 - No sensitive OTP codes stored in SMS logs
 
-**Related test:** `tests/e2e/booking.spec.ts` + `tests/e2e/sms-notifications.spec.ts`
+**Related test:** `tests/e2e/booking.spec.ts`
 
 ---
 
@@ -245,7 +245,7 @@ Ten real-world user journeys covering the complete Persian scheduling SaaS exper
    - شماره همراه (pre-filled, E.164 format)
    - منطقه زمانی (dropdown, default Asia/Tehran)
    - زبان (dropdown, default فارسی)
-3. Change name to "سارا محمدی už"
+3. Change name to "سارا محمدی"
 4. Change timezone to "آسیا/تهران" (already selected)
 5. Change language to "English" then back to "فارسی"
 6. Click "ذخیره تغییرات"
@@ -278,7 +278,7 @@ Ten real-world user journeys covering the complete Persian scheduling SaaS exper
 5. Observe message: "کد تایید ارسال شد."
 6. Enter OTP: `۱۲۳۴۵۶`
 7. Click "تایید و ورود"
-8. Observe success: "ورstieg با موفقیت انجام شد."
+8. Observe success: "ورود با موفقیت انجام شد."
 9. Redirected to `/dashboard`
 10. Observe existing event types and bookings are intact
 

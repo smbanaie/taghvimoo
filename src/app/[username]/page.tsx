@@ -1,21 +1,23 @@
 // src/app/[username]/page.tsx
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { JalaliDatePicker } from '@/components/ui/jalali-date-picker'
-import { formatJalali, toJalaliDisplay } from '@/lib/jalali/adapter'
+import { formatJalali, toJalaliDisplay, jalaliMonthName } from '@/lib/jalali/adapter'
 
 const HOST = {
   name: 'دکتر احمد احمدی',
   title: 'متخصص مشاوره',
-  bio: 'متخصص مشاوره با بیش از ۱۰ سال تجربه در teamedاری های شخصی وozof troubleshooting.',
+  bio: 'متخصص مشاوره با بیش از ۱۰ سال تجربه در برنامه‌ریزی شخصی و مشاوره سازمانی.',
 }
 
 const EVENT_TYPES = [
   { id: 'consultation', titleFa: 'مشاوره اولیه', duration: 30, price: '۰ تومان' },
   { id: 'followup', titleFa: 'جلسه پیگیری', duration: 15, price: '۰ تومان' },
 ]
+
+const STEP_LABELS = ['انتخاب خدمت', 'تاریخ و زمان', 'اطلاعات شما']
 
 export default function PublicBookingPage({
   params,
@@ -102,140 +104,264 @@ export default function PublicBookingPage({
   }
 
   const event = EVENT_TYPES.find((e) => e.id === selectedEvent)
-  const jalaliDisplay = selectedDate ? formatJalali(toJalaliDisplay(selectedDate)) : null
+  const jalali = selectedDate ? toJalaliDisplay(selectedDate) : null
+  const jalaliDisplay = jalali
+    ? `${jalaliMonthName(jalali.jm)} ${formatJalali(jalali)}`
+    : null
+  const activeStep = step === 'event' ? 0 : step === 'date' ? 1 : 2
 
   return (
-    <div className="max-w-2xl mx-auto p-6 text-right" data-testid="public-booking-page">
-      {step === 'confirm' && booking ? (
-        <div className="bg-white rounded-lg border border-gray-200 shadow-sm p-6 text-center">
-          <h1 className="text-2xl font-bold text-gray-900 mb-4">رزرو با موفقیت انجام شد ✅</h1>
-          <div className="bg-muted p-4 rounded mb-6">
-            <p><strong>رویداد:</strong> {event?.titleFa}</p>
-            <p><strong>تاریخ:</strong> {jalaliDisplay}</p>
-            <p><strong>زمان:</strong> {new Date(booking.startTime).toTimeString().slice(0, 5)}</p>
-            <p><strong>متقاضی:</strong> {booking.attendeeName}</p>
-            <p><strong>تلفن:</strong> {booking.attendeePhone}</p>
-          </div>
-          <p className="text-sm text-gray-500">
-            پیامک تأیید به شماره شما ارسال شد.
-          </p>
-          <Button onClick={handleNewBooking} className="w-full">
-            رزرو جدید
-          </Button>
+    <div className="min-h-screen bg-[#FAFAF8] text-slate-900" data-testid="public-booking-page">
+      <header className="border-b border-slate-200/70 bg-white/85 backdrop-blur">
+        <div className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between px-4 sm:px-6">
+          <a href="/" className="flex items-center gap-2.5">
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-primary text-sm font-bold text-white">
+              ت
+            </span>
+            <span className="text-base font-bold">
+              time-table<span className="text-primary">.ir</span>
+            </span>
+          </a>
+          <span className="pill">@{params.username}</span>
         </div>
-      ) : (
-        <>
-          <div className="mb-8">
-            <h1 className="text-3xl font-bold text-gray-900">{HOST.name}</h1>
-            <p className="text-sm text-gray-500">{HOST.title}</p>
-            <p className="text-gray-600 mt-2">{HOST.bio}</p>
-          </div>
+      </header>
 
-          {error && (
-            <div
-              data-testid="booking-error"
-              className="p-3 rounded mb-4 bg-red-100 text-red-800 border border-red-200"
-            >
-              {error}
+      <main className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 sm:py-12">
+        <div className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_32px_64px_-40px_rgba(15,23,42,0.35)] lg:grid lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
+          <aside className="border-b border-slate-100 bg-slate-50/70 p-6 sm:p-8 lg:border-b-0 lg:border-l">
+            <div className="grid h-14 w-14 place-items-center rounded-full bg-primary/10 text-lg font-bold text-primary">
+              ا
             </div>
-          )}
+            <h1 className="mt-4 text-lg font-bold text-slate-900">{HOST.name}</h1>
+            <p className="text-xs text-slate-500">{HOST.title}</p>
+            <p className="mt-3 text-sm leading-7 text-slate-600">{HOST.bio}</p>
 
-          {step === 'event' && (
-            <div data-testid="event-selection">
-              <h2 className="text-xl font-semibold mb-4" data-testid="event-section-title">
-                انتخاب خدمت
-              </h2>
-              <div className="space-y-2" data-testid="event-list">
-                {EVENT_TYPES.map((ev) => (
-                  <Button
-                    key={ev.id}
-                    variant="outline"
-                    onClick={() => handleSelectEvent(ev.id)}
-                    className="w-full text-right"
-                    data-testid={`event-${ev.id}`}
+            <div className="mt-6 space-y-1.5 border-t border-slate-200/70 pt-5 text-sm">
+              <p className="flex items-center gap-2 font-medium text-slate-800">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" className="h-4 w-4 text-slate-400" aria-hidden>
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 7v5l3 2" />
+                </svg>
+                {event ? `${event.duration} دقیقه · ${event.titleFa}` : 'انتخاب خدمت'}
+              </p>
+              <p className="flex items-center gap-2 text-slate-500">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" className="h-4 w-4 text-slate-400" aria-hidden>
+                  <rect x="3" y="5" width="18" height="16" rx="3" />
+                  <path d="M8 3v4M16 3v4M3 10h18" />
+                </svg>
+                {jalaliDisplay ?? 'تاریخ هنوز انتخاب نشده'}
+              </p>
+            </div>
+
+            <ol className="mt-6 space-y-3 border-t border-slate-200/70 pt-5 text-xs">
+              {STEP_LABELS.map((label, index) => (
+                <li key={label} className="flex items-center gap-2.5">
+                  <span
+                    className={`grid h-6 w-6 place-items-center rounded-full text-[11px] font-bold ${
+                      index < activeStep
+                        ? 'bg-primary text-white'
+                        : index === activeStep
+                          ? 'bg-primary/10 text-primary ring-1 ring-primary/20'
+                          : 'bg-white text-slate-400 ring-1 ring-slate-200'
+                    }`}
                   >
-                    <span data-testid="event-item-title">{ev.titleFa}</span>
-                    <span className="ml-2 text-muted-foreground">{ev.duration} دقیقه</span>
-                    <span className="ml-2 text-muted-foreground">{ev.price}</span>
-                  </Button>
-                ))}
-              </div>
-            </div>
-          )}
+                    {index < activeStep ? '✓' : index + 1}
+                  </span>
+                  <span className={index === activeStep ? 'font-semibold text-slate-900' : 'text-slate-500'}>
+                    {label}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </aside>
 
-          {step === 'date' && (
-            <div data-testid="date-selection">
-              <h2 className="text-xl font-semibold mb-4" data-testid="date-title">
-                انتخاب تاریخ و زمان
-              </h2>
-              <JalaliDatePicker
-                data-testid="booking-jalali-picker"
-                onChange={setSelectedDate}
-              />
-              {selectedDate && (
-                <p className="text-sm text-muted-foreground text-right mb-4">
-                  {formatJalali(toJalaliDisplay(selectedDate))}
+          <section className="p-6 sm:p-8">
+            {step === 'confirm' && booking ? (
+              <div className="text-center">
+                <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-emerald-50 text-emerald-600">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="h-6 w-6" aria-hidden>
+                    <path d="m5 12 4.5 4.5L19 7" />
+                  </svg>
+                </span>
+                <h1 className="mt-4 text-2xl font-bold text-slate-900" data-testid="confirm-title">
+                  رزرو با موفقیت انجام شد ✅
+                </h1>
+
+                <div className="mt-5 space-y-2.5 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-5 text-right text-sm">
+                  <p className="flex justify-between gap-4">
+                    <span className="text-slate-500">رویداد</span>
+                    <span className="font-medium text-slate-900">{event?.titleFa}</span>
+                  </p>
+                  <p className="flex justify-between gap-4">
+                    <span className="text-slate-500">تاریخ</span>
+                    <span className="font-medium text-slate-900">{jalaliDisplay}</span>
+                  </p>
+                  <p className="flex justify-between gap-4">
+                    <span className="text-slate-500">زمان</span>
+                    <span className="font-medium text-slate-900">
+                      {new Date(booking.startTime).toTimeString().slice(0, 5)}
+                    </span>
+                  </p>
+                  <p className="flex justify-between gap-4">
+                    <span className="text-slate-500">متقاضی</span>
+                    <span className="font-medium text-slate-900">{booking.attendeeName}</span>
+                  </p>
+                  <p className="flex justify-between gap-4">
+                    <span className="text-slate-500">تلفن</span>
+                    <span className="font-medium text-slate-900">{booking.attendeePhone}</span>
+                  </p>
+                </div>
+
+                <p className="mt-4 text-xs text-slate-500">
+                  پیامک تأیید به شماره شما ارسال شد.
                 </p>
-              )}
-              <Button
-                onClick={handleContinue}
-                disabled={!selectedDate}
-                data-testid="continue-to-attendee"
-                className="w-full mt-4"
-              >
-                ادامه
-              </Button>
-            </div>
-          )}
-
-          {step === 'attendee' && (
-            <div data-testid="attendee-selection">
-              <h2 className="text-xl font-semibold mb-4" data-testid="attendee-title">
-                اطلاعات مشترک
-              </h2>
-              <form onSubmit={handleConfirm}>
-                <div>
-                  <label className="block text-sm font-medium mb-2" data-testid="name-label">
-                    نام و نام خانوادگی
-                  </label>
-                  <input
-                    type="text"
-                    data-testid="attendee-name-input"
-                    value={attendeeName}
-                    onChange={(e) => setAttendeeName(e.target.value)}
-                    placeholder="احمد احمدی"
-                    className="w-full px-3 py-2 border rounded-md mb-4"
-                    disabled={loading}
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium mb-2" data-testid="phone-label">
-                    شماره همراه
-                  </label>
-                  <input
-                    type="tel"
-                    data-testid="attendee-phone-input"
-                    value={attendeePhone}
-                    onChange={(e) => setAttendeePhone(e.target.value)}
-                    placeholder="۰۹۱۲۳۴۵۶۷۸۹"
-                    className="w-full px-3 py-2 border rounded-md mb-4"
-                    maxLength={13}
-                    disabled={loading}
-                  />
-                </div>
-                <Button
-                  type="submit"
-                  data-testid="confirm-booking-btn"
-                  className="w-full"
-                  disabled={loading}
-                >
-                  {loading ? 'در حال رزرو...' : 'تأیید رزرو'}
+                <Button onClick={handleNewBooking} className="mt-5 w-full" variant="outline">
+                  رزرو جدید
                 </Button>
-              </form>
-            </div>
-          )}
-        </>
-      )}
+              </div>
+            ) : (
+              <>
+                <h1 className="text-2xl font-bold text-slate-900">رزرو نوبت</h1>
+
+                {error && (
+                  <div
+                    data-testid="booking-error"
+                    className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800"
+                  >
+                    {error}
+                  </div>
+                )}
+
+                {step === 'event' && (
+                  <div className="mt-6" data-testid="event-selection">
+                    <h2 className="text-lg font-semibold text-slate-900" data-testid="event-section-title">
+                      انتخاب خدمت
+                    </h2>
+                    <p className="mt-1 text-sm text-slate-500">
+                      یکی از خدمت‌های زیر را برای رزرو انتخاب کنید.
+                    </p>
+
+                    <div className="mt-5 space-y-3" data-testid="event-list">
+                      {EVENT_TYPES.map((ev) => (
+                        <button
+                          key={ev.id}
+                          type="button"
+                          onClick={() => handleSelectEvent(ev.id)}
+                          className="flex w-full items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 text-right transition hover:border-primary/40 hover:bg-slate-50/70 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/20"
+                          data-testid={`event-${ev.id}`}
+                        >
+                          <span className="flex w-full items-center justify-between gap-4">
+                            <span className="flex items-center gap-3">
+                              <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary/10 text-primary">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" className="h-5 w-5" aria-hidden>
+                                  <rect x="3" y="5" width="18" height="16" rx="3" />
+                                  <path d="M8 3v4M16 3v4M3 10h18" />
+                                </svg>
+                              </span>
+                              <span>
+                                <span className="block text-sm font-semibold text-slate-900" data-testid="event-item-title">
+                                  {ev.titleFa}
+                                </span>
+                                <span className="mt-0.5 block text-xs font-normal text-slate-500">
+                                  {ev.duration} دقیقه · {ev.price}
+                                </span>
+                              </span>
+                            </span>
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4 rotate-180 text-slate-400" aria-hidden>
+                              <path d="M9 6l6 6-6 6" />
+                            </svg>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {step === 'date' && (
+                  <div className="mt-6" data-testid="date-selection">
+                    <h2 className="text-lg font-semibold text-slate-900" data-testid="date-title">
+                      انتخاب تاریخ و زمان
+                    </h2>
+                    <p className="mt-1 text-sm text-slate-500">
+                      روز مورد نظر را از تقویم شمسی انتخاب کنید.
+                    </p>
+                    <div className="mt-5">
+                      <JalaliDatePicker
+                        data-testid="booking-jalali-picker"
+                        onChange={setSelectedDate}
+                      />
+                    </div>
+                    <Button
+                      onClick={handleContinue}
+                      disabled={!selectedDate}
+                      data-testid="continue-to-attendee"
+                      className="mt-5 w-full"
+                    >
+                      ادامه
+                    </Button>
+                  </div>
+                )}
+
+                {step === 'attendee' && (
+                  <div className="mt-6" data-testid="attendee-selection">
+                    <h2 className="text-lg font-semibold text-slate-900" data-testid="attendee-title">
+                      اطلاعات مشترک
+                    </h2>
+                    <p className="mt-1 text-sm text-slate-500">
+                      نام و شماره همراه خود را وارد کنید تا نوبت به نام شما ثبت شود.
+                    </p>
+
+                    <form onSubmit={handleConfirm} className="mt-5 space-y-4">
+                      <div>
+                        <label className="field-label" data-testid="name-label">
+                          نام و نام خانوادگی
+                        </label>
+                        <input
+                          type="text"
+                          data-testid="attendee-name-input"
+                          value={attendeeName}
+                          onChange={(e) => setAttendeeName(e.target.value)}
+                          placeholder="احمد احمدی"
+                          className="field"
+                          disabled={loading}
+                        />
+                      </div>
+                      <div>
+                        <label className="field-label" data-testid="phone-label">
+                          شماره همراه
+                        </label>
+                        <input
+                          type="tel"
+                          data-testid="attendee-phone-input"
+                          value={attendeePhone}
+                          onChange={(e) => setAttendeePhone(e.target.value)}
+                          placeholder="۰۹۱۲۳۴۵۶۷۸۹"
+                          className="field text-right"
+                          maxLength={13}
+                          disabled={loading}
+                        />
+                      </div>
+                      <Button
+                        type="submit"
+                        data-testid="confirm-booking-btn"
+                        className="w-full"
+                        size="lg"
+                        disabled={loading}
+                      >
+                        {loading ? 'در حال رزرو...' : 'تأیید رزرو'}
+                      </Button>
+                    </form>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        </div>
+
+        <p className="mt-6 text-center text-xs text-slate-400">
+          قدرت‌گرفته از time-table.ir — زمان‌بندی ساده برای فارسی‌زبان‌ها
+        </p>
+      </main>
     </div>
   )
 }

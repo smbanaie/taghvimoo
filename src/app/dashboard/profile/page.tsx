@@ -51,58 +51,61 @@ export default function ProfilePage() {
   }
 
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
+    <div className="mx-auto max-w-2xl space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900">پروفایل</h1>
-        <p className="text-gray-600">اطلاعات شخصی و تنظیمات حساب کاربری.</p>
+        <p className="eyebrow">حساب کاربری</p>
+        <h1 className="mt-2 text-2xl font-bold text-slate-900">پروفایل</h1>
+        <p className="mt-1 text-sm text-slate-500">اطلاعات شخصی و تنظیمات حساب کاربری.</p>
       </div>
 
-      <div className="bg-white rounded-lg border border-gray-200 shadow-sm p-6">
+      <div className="surface p-5 sm:p-6">
         <form onSubmit={handleSave} className="space-y-5">
           <div>
-            <label className="block text-sm font-medium mb-1">نام و نام خانوادگی</label>
+            <label className="field-label">نام و نام خانوادگی</label>
             <input
               type="text"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               placeholder="احمد احمدی"
-              className="w-full px-3 py-2 border rounded-md"
+              className="field"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium mb-1">شماره همراه</label>
+            <label className="field-label">شماره همراه</label>
             <input
               type="tel"
               value={form.phoneNumber}
               onChange={(e) => setForm({ ...form, phoneNumber: e.target.value })}
               placeholder="۰۹۱۲۳۴۵۶۷۸۹"
-              className="w-full px-3 py-2 border rounded-md"
+              className="field text-right"
             />
           </div>
-          <div>
-            <label className="block text-sm font-medium mb-1">منطقه زمانی</label>
-            <select
-              value={form.timezone}
-              onChange={(e) => setForm({ ...form, timezone: e.target.value })}
-              className="w-full px-3 py-2 border rounded-md"
-            >
-              <option value="Asia/Tehran">تهران (Asia/Tehran)</option>
-              <option value="Asia/Dubai">دبی (Asia/Dubai)</option>
-              <option value="UTC">UTC</option>
-            </select>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="field-label">منطقه زمانی</label>
+              <select
+                value={form.timezone}
+                onChange={(e) => setForm({ ...form, timezone: e.target.value })}
+                className="field"
+              >
+                <option value="Asia/Tehran">تهران (Asia/Tehran)</option>
+                <option value="Asia/Dubai">دبی (Asia/Dubai)</option>
+                <option value="UTC">UTC</option>
+              </select>
+            </div>
+            <div>
+              <label className="field-label">زبان</label>
+              <select
+                value={form.locale}
+                onChange={(e) => setForm({ ...form, locale: e.target.value })}
+                className="field"
+              >
+                <option value="fa">فارسی</option>
+                <option value="en">English</option>
+              </select>
+            </div>
           </div>
-          <div>
-            <label className="block text-sm font-medium mb-1">زبان</label>
-            <select
-              value={form.locale}
-              onChange={(e) => setForm({ ...form, locale: e.target.value })}
-              className="w-full px-3 py-2 border rounded-md"
-            >
-              <option value="fa">فارسی</option>
-              <option value="en">English</option>
-            </select>
-          </div>
-          <div className="flex justify-end">
+          <div className="flex justify-end border-t border-slate-100 pt-5">
             <Button type="submit" disabled={saving}>
               {saving ? 'در حال ذخیره...' : 'ذخیره تغییرات'}
             </Button>
@@ -112,10 +115,10 @@ export default function ProfilePage() {
 
       {message && (
         <div
-          className={`p-3 rounded mb-4 ${
+          className={`rounded-xl border p-3 text-sm ${
             message.type === 'success'
-              ? 'bg-green-100 text-green-800 border border-green-200'
-              : 'bg-red-100 text-red-800 border border-red-200'
+              ? 'bg-green-100 text-green-800 border-green-200'
+              : 'bg-red-100 text-red-800 border-red-200'
           }`}
         >
           {message.text}

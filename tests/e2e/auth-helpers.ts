@@ -1,11 +1,9 @@
 // tests/e2e/auth-helpers.ts
 // Helper functions for authentication tests.
 // signUpViaApi uses the UI form flow with fixed OTP code '123456' (dev mode).
-// signInViaApi mints a session JWT and installs it directly in the browser context.
+// signInViaApi runs the real send-otp/verify-otp flow so the session belongs to
+// a persisted user (availability and event types are FK-bound to one).
 import { expect } from '@playwright/test'
-import { sign } from 'jsonwebtoken'
-
-const SECRET = process.env.NEXTAUTH_SECRET || 'dev-secret-change-in-production'
 
 const BASE_URL = 'http://localhost:3000'
 
@@ -69,33 +67,19 @@ export async function signUpViaApi(page: any, phone: string) {
 }
 
 export async function signInViaApi(page: any, phone: string): Promise<string> {
-  // Create JWT session token (same SECRET as src/lib/auth/session.ts)
-  const token = sign(
-    {
-      id: 'user_' + phone.replace(/\D/g, ''),
-      phoneNumber: phone,
-      name: null,
-      phoneVerified: true,
-      iat: Math.floor(Date.now() / 1000),
-    },
-    SECRET,
-    { expiresIn: '7d' },
-  )
+  // Perform the real OTP flow so the session corresponds to a DB user.
+  await sendOtpViaApi(phone)
 
-  // Install the session cookie for every path on the dev host
-  await page.context().addCookies([
-    {
-      name: 'tt_session',
-      value: token,
-      domain: 'localhost',
-      path: '/',
-      httpOnly: false,
-      secure: false,
-      sameSite: 'Lax',
-    },
-  ])
+  const res = await page.request.post('/api/auth/verify-otp', {
+    data: { phoneNumber: phone, code: TEST_OTP_CODE },
+  })
 
-  return token
+  if (!res.ok()) {
+    const body = await res.text()
+    throw new Error(`verify-otp failed: ${res.status()} ${body}`)
+  }
+
+  return TEST_OTP_CODE
 }
 
 // Generate valid Iranian mobile: 0912XXXXXXX (11 Persian digits)

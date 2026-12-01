@@ -1,0 +1,13 @@
+node_modules
+.next
+.git
+.github
+test-results
+playwright-report
+secrets
+*.log
+.env
+.env.*
+!.env.example
+Dockerfile
+docker-compose.yml
