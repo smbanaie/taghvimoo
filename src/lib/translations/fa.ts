@@ -252,6 +252,54 @@ export const fa = {
     customer: 'مشتری',
     today: 'امروز',
   },
+  notifications: {
+    nav: 'اعلان‌ها',
+    title: 'اعلان‌های من',
+    subtitle: 'همهٔ رویدادهای نوبت، پرداخت و گفتگو در یک صندوق؛ پیامک و پیام‌رسان‌ها بر اساس تنظیمات شما ارسال می‌شوند.',
+    empty: 'هنوز اعلانی برای شما ثبت نشده است.',
+    unread: 'خوانده‌نشده',
+    markAllRead: 'خواندن همه',
+    markingRead: 'در حال به‌روزرسانی...',
+    preferencesTitle: 'تنظیمات اطلاع‌رسانی',
+    eventColumn: 'رویداد',
+    preferencesSubtitle: 'انتخاب کنید هر رویداد از طریق کدام کانال‌ها به شما اطلاع داده شود.',
+    preferencesLink: 'تنظیمات کانال‌ها',
+    save: 'ذخیرهٔ تنظیمات',
+    saving: 'در حال ذخیره...',
+    saved: 'تنظیمات اطلاع‌رسانی ذخیره شد.',
+    channelLabels: {
+      SMS: 'پیامک',
+      PUSH: 'اعلان موبایل',
+      TELEGRAM: 'تلگرام',
+      IN_APP: 'درون‌برنامه‌ای',
+      EMAIL: 'ایمیل',
+    },
+    eventLabels: {
+      BOOKING_CREATED: 'ثبت نوبت',
+      BOOKING_CONFIRMED: 'تأیید نوبت',
+      BOOKING_CANCELLED: 'لغو نوبت',
+      BOOKING_RESCHEDULED: 'تغییر زمان نوبت',
+      BOOKING_REMINDER: 'یادآوری نوبت',
+      PAYMENT_SUCCEEDED: 'پرداخت موفق',
+      CHAT_MESSAGE: 'پیام جدید',
+      MEMBERSHIP_EXPIRING: 'پایان اشتراک',
+    },
+    messages: {
+      bookingConfirmed:
+        'سلام {name} عزیز، رزرو شما برای «{title}» در تاریخ {date} ساعت {time} تأیید شد.',
+      bookingCancelled:
+        'سلام {name} عزیز، رزرو شما برای «{title}» در تاریخ {date} ساعت {time} لغو شد.',
+      bookingRescheduled:
+        'سلام {name} عزیز، زمان رزرو شما برای «{title}» از {oldDate} ساعت {oldTime} به {newDate} ساعت {newTime} تغییر یافت.',
+      ownerNewBooking: 'نوبت «{title}» در {date} ساعت {time} برای {name} ثبت شد.',
+      ownerCancelled: 'نوبت «{title}» در {date} ساعت {time} لغو شد.',
+      titleConfirmed: 'نوبت تأیید شد',
+      titleCancelled: 'نوبت لغو شد',
+      titleRescheduled: 'زمان نوبت تغییر کرد',
+      titleNewBooking: 'نوبت جدید',
+      unknownSender: 'کاربر',
+    },
+  },
 } as const
 
 export type FaTranslation = typeof fa

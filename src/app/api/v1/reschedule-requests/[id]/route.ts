@@ -13,7 +13,7 @@ import {
   updateBooking,
   updateRescheduleRequestInMemory,
 } from '@/lib/bookings/store'
-import { sendBookingReschedule } from '@/lib/notifications/service'
+import { notifyBookingRescheduled } from '@/lib/notifications/booking-events'
 import { requireBusinessRole } from '@/lib/tenants/repository'
 
 const schema = z.object({
@@ -121,15 +121,18 @@ export async function PATCH(
       .replace(/^0/, '+98 ')
       .replace(/\s/g, '')
 
-    sendBookingReschedule({
-      phone,
+    await notifyBookingRescheduled({
+      bookingId: reqRow.bookingId,
+      businessId: reqRow.booking.businessId ?? null,
+      customerUserId: reqRow.booking.customerId ?? null,
+      customerPhone: phone,
+      customerName: reqRow.booking.attendeeName,
       eventTitle: reqRow.booking.eventType?.titleFa || 'رویداد',
-      oldJalaliDate: reqRow.booking.jalaliDateFa || '',
-      oldStartTime: timeLabel(reqRow.booking.startTime),
-      newJalaliDate: nextJalali,
-      newStartTime: timeLabel(reqRow.proposedStartTime),
-      attendeeName: reqRow.booking.attendeeName,
-    }).catch(() => {})
+      jalaliDate: nextJalali,
+      timeLabel: timeLabel(reqRow.proposedStartTime),
+      previousJalaliDate: reqRow.booking.jalaliDateFa || '',
+      previousTimeLabel: timeLabel(reqRow.booking.startTime),
+    })
 
     return NextResponse.json({ success: true, status: 'APPROVED' })
   }

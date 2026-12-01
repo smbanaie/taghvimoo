@@ -181,25 +181,26 @@ model User {
   createdAt        DateTime     @default(now())
   updatedAt        DateTime     @updatedAt
 
-  bookings              Booking[]                @relation("BookingHost")
-  customerBookings      Booking[]                @relation("BookingCustomer")
-  eventTypes            EventType[]
-  availability          Availability[]
-  busyTimes             BusyTime[]
-  refreshTokens         RefreshToken[]
-  ownedBusinesses       Business[]               @relation("BusinessOwner")
-  memberships           BusinessMember[]
-  customerMemberships   CustomerMembership[]
-  rescheduleRequests    RescheduleRequest[]
-  paymentTransactions   PaymentTransaction[]
-  processedPayouts      PayoutRequest[]          @relation("ProcessedPayouts")
-  referrerRewards       ReferralReward[]         @relation("ReferrerRewards")
-  referredRewards       ReferralReward[]         @relation("ReferredRewards")
-  customerClientNotes   ClientNote[]             @relation("NoteCustomer")
-  customerChatThreads   ChatThread[]             @relation("ChatCustomer")
-  chatMessages          ChatMessage[]
-  notificationPrefs     NotificationPreference[]
-  notificationOutboxes  NotificationOutbox[]
+  bookings             Booking[]                @relation("BookingHost")
+  customerBookings     Booking[]                @relation("BookingCustomer")
+  eventTypes           EventType[]
+  availability         Availability[]
+  busyTimes            BusyTime[]
+  refreshTokens        RefreshToken[]
+  ownedBusinesses      Business[]               @relation("BusinessOwner")
+  memberships          BusinessMember[]
+  customerMemberships  CustomerMembership[]
+  rescheduleRequests   RescheduleRequest[]
+  paymentTransactions  PaymentTransaction[]
+  processedPayouts     PayoutRequest[]          @relation("ProcessedPayouts")
+  referrerRewards      ReferralReward[]         @relation("ReferrerRewards")
+  referredRewards      ReferralReward[]         @relation("ReferredRewards")
+  customerClientNotes  ClientNote[]             @relation("NoteCustomer")
+  customerChatThreads  ChatThread[]             @relation("ChatCustomer")
+  chatMessages         ChatMessage[]
+  notificationPrefs    NotificationPreference[]
+  notificationOutboxes NotificationOutbox[]
+  inAppNotifications   InAppNotification[]
 }
 
 model RefreshToken {
@@ -666,15 +667,15 @@ model ClientNote {
 }
 
 model ChatThread {
-  id            String        @id @default(uuid())
+  id            String   @id @default(uuid())
   businessId    String
-  business      Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  business      Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
   customerId    String
-  customer      User          @relation("ChatCustomer", fields: [customerId], references: [id], onDelete: Cascade)
+  customer      User     @relation("ChatCustomer", fields: [customerId], references: [id], onDelete: Cascade)
   bookingId     String?
-  booking       Booking?      @relation(fields: [bookingId], references: [id], onDelete: SetNull)
-  lastMessageAt DateTime      @default(now())
-  createdAt     DateTime      @default(now())
+  booking       Booking? @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  lastMessageAt DateTime @default(now())
+  createdAt     DateTime @default(now())
 
   messages ChatMessage[]
 
@@ -707,6 +708,22 @@ model NotificationPreference {
   isEnabled Boolean             @default(true)
 
   @@unique([userId, channel, eventType])
+}
+
+// Materialised in-app notification shown in the bell / inbox. Separate from
+// NotificationOutbox, which records delivery attempts per channel.
+model InAppNotification {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  eventType String
+  title     String
+  body      String
+  href      String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, readAt, createdAt])
 }
 
 model NotificationOutbox {

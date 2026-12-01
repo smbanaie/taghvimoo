@@ -58,7 +58,7 @@
 |---|---|---|---|
 | **P3-1** ✅ | Private Consultant / Business Notes & Client Dossiers | `/dashboard/notes`, `/dashboard/clients/[id]`, `/api/v1/notes`, `/api/v1/clients`, `src/lib/notes/*`, `ADR/0008` | Staff/owners write rich private notes, checklists, tags, attachments per client/booking (`AUTHOR_ONLY` or `BUSINESS_STAFF`); strictly hidden from customers. |
 | **P3-2** ✅ | In-App Chat & Unified Inbox | `/dashboard/inbox`, `/account/inbox`, `/api/v1/chat/threads/*`, `src/lib/chat/*`, `ADR/0009` | Real-time customer ↔ business/staff chat linked to bookings; unread counters and quick booking cards. |
-| **P3-3** | Multi-Channel Notification Router (`نوتیف چنل`) & Outbox | `NotificationOutbox` worker + `/settings/notifications` | Transactional outbox dispatches to SMS, In-App, Push (FCM/APNs), and Telegram based on user/business preferences. |
+| **P3-3** ✅ | Multi-Channel Notification Router (`نوتیف چنل`) & Outbox | `NotificationOutbox` worker + `/settings/notifications` | Transactional outbox dispatches to SMS, In-App, Push (FCM/APNs), and Telegram based on user/business preferences. |
 | **P3-4** | Mobile Auth & Shared API SDK | `/api/v1/auth/refresh`, `packages/api-client` | Rotating JWT refresh tokens + OpenAPI/Zod typed SDK ready for React Native consumption. |
 | **P3-5** | React Native Mobile App (Android & iOS) | `apps/mobile` (RTL, Vazirmatn, Jalali picker, Push) | Customer mode (search, book, pay, chat, gym passes, referrals) + Provider mode (schedule, approvals, notes, chat) tested on iOS & Android. |
 

@@ -12,10 +12,10 @@ import {
   updateBooking,
 } from '@/lib/bookings/store'
 import {
-  sendBookingCancellation,
-  sendBookingConfirmation,
-  sendBookingReschedule,
-} from '@/lib/notifications/service'
+  notifyBookingCancelled,
+  notifyBookingConfirmed,
+  notifyBookingRescheduled,
+} from '@/lib/notifications/booking-events'
 import { requireBusinessRole } from '@/lib/tenants/repository'
 import { refundMembershipCredit } from '@/lib/finance/repository'
 
@@ -155,16 +155,19 @@ export async function PATCH(
           .replace(/^0/, '+98 ')
           .replace(/\s/g, '')
 
-        sendBookingReschedule({
-          phone,
+        await notifyBookingRescheduled({
+          bookingId: params.id,
+          businessId: existing.businessId ?? null,
+          customerUserId: existing.customerId ?? null,
+          customerPhone: phone,
+          customerName: existing.attendeeName,
           eventTitle: existing.eventType?.titleFa || existing.eventType?.title || 'رویداد',
-          oldJalaliDate:
+          jalaliDate: nextJalali,
+          timeLabel: timeLabel(nextStart),
+          previousJalaliDate:
             existing.jalaliDateFa || formatJalali(toJalaliDisplay(existing.startTime)),
-          oldStartTime: timeLabel(existing.startTime),
-          newJalaliDate: nextJalali,
-          newStartTime: timeLabel(nextStart),
-          attendeeName: existing.attendeeName,
-        }).catch((err) => console.error('Reschedule SMS failed:', err))
+          previousTimeLabel: timeLabel(existing.startTime),
+        })
 
         return NextResponse.json({
           success: true,
@@ -237,15 +240,18 @@ export async function PATCH(
         .replace(/^0/, '+98 ')
         .replace(/\s/g, '')
 
-      sendBookingReschedule({
-        phone,
+      await notifyBookingRescheduled({
+        bookingId: params.id,
+        businessId: existing.businessId ?? null,
+        customerUserId: existing.customerId ?? null,
+        customerPhone: phone,
+        customerName: existing.attendeeName,
         eventTitle: existing.eventTitle,
-        oldJalaliDate: existing.jalaliDateFa,
-        oldStartTime: timeLabel(existing.startTime),
-        newJalaliDate: nextJalali,
-        newStartTime: timeLabel(nextStart),
-        attendeeName: existing.attendeeName,
-      }).catch((err) => console.error('Reschedule SMS failed:', err))
+        jalaliDate: nextJalali,
+        timeLabel: timeLabel(nextStart),
+        previousJalaliDate: existing.jalaliDateFa,
+        previousTimeLabel: timeLabel(existing.startTime),
+      })
 
       return NextResponse.json({
         success: true,
@@ -315,22 +321,20 @@ export async function PATCH(
 
       const eventTitle = existing.eventType?.titleFa || existing.eventType?.title || 'رویداد'
       const jDate = existing.jalaliDateFa || formatJalali(toJalaliDisplay(existing.startTime))
+      const bookingCtx = {
+        bookingId: params.id,
+        businessId: existing.businessId ?? null,
+        customerUserId: existing.customerId ?? null,
+        customerPhone: phone,
+        customerName: existing.attendeeName,
+        eventTitle,
+        jalaliDate: jDate,
+        timeLabel: timeLabel(existing.startTime),
+      }
       if (targetStatus === 'confirmed') {
-        sendBookingConfirmation({
-          phone,
-          eventTitle,
-          jalaliDate: jDate,
-          startTime: timeLabel(existing.startTime),
-          attendeeName: existing.attendeeName,
-        }).catch(() => {})
+        await notifyBookingConfirmed(bookingCtx)
       } else {
-        sendBookingCancellation({
-          phone,
-          eventTitle,
-          jalaliDate: jDate,
-          startTime: timeLabel(existing.startTime),
-          attendeeName: existing.attendeeName,
-        }).catch(() => {})
+        await notifyBookingCancelled(bookingCtx)
       }
 
       return NextResponse.json({
@@ -376,21 +380,27 @@ export async function PATCH(
       .replace(/\s/g, '')
 
     if (targetStatus === 'confirmed') {
-      sendBookingConfirmation({
-        phone,
+      await notifyBookingConfirmed({
+        bookingId: params.id,
+        businessId: memExisting.businessId ?? null,
+        customerUserId: memExisting.customerId ?? null,
+        customerPhone: phone,
+        customerName: memExisting.attendeeName,
         eventTitle: memExisting.eventTitle,
         jalaliDate: memExisting.jalaliDateFa,
-        startTime: timeLabel(memExisting.startTime),
-        attendeeName: memExisting.attendeeName,
-      }).catch(() => {})
+        timeLabel: timeLabel(memExisting.startTime),
+      })
     } else {
-      sendBookingCancellation({
-        phone,
+      await notifyBookingCancelled({
+        bookingId: params.id,
+        businessId: memExisting.businessId ?? null,
+        customerUserId: memExisting.customerId ?? null,
+        customerPhone: phone,
+        customerName: memExisting.attendeeName,
         eventTitle: memExisting.eventTitle,
         jalaliDate: memExisting.jalaliDateFa,
-        startTime: timeLabel(memExisting.startTime),
-        attendeeName: memExisting.attendeeName,
-      }).catch(() => {})
+        timeLabel: timeLabel(memExisting.startTime),
+      })
     }
 
     return NextResponse.json({

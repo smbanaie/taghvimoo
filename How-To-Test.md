@@ -55,6 +55,7 @@ Open a browser and visit:
 | Client dossiers | `/dashboard/clients` | Aggregated client history + private notes (P3-1) |
 | Staff inbox | `/dashboard/inbox` | Unified chat with customers, linked to bookings (P3-2) |
 | Customer inbox | `/account/inbox` | Customer side of the same conversations (P3-2) |
+| Notification centre | `/settings/notifications` | In-app inbox + per-event channel toggles (P3-3) |
 
 > The app is RTL (right-to-left) with the Vazirmatn font and Jalali calendar for all date display/input.
 
@@ -214,7 +215,45 @@ Expected result: **24 passed, 0 failed**.
 
 ---
 
-## 7. Production hardening (reference)
+## 8. Notification Outbox & Worker (P3-3)
+
+The outbox is transactional: booking mutations, chat sends, and payment verifications only *enqueue* rows in `NotificationOutbox`. A separate worker drains the queue and delivers via provider APIs.
+
+### Run the worker locally (one-off)
+
+```bash
+# Requires OUTBOX_WORKER_TOKEN in .env and at least one provider key
+export OUTBOX_WORKER_TOKEN=your-secret-token
+node -e "import('./scripts/outbox-worker.mjs').then(m => m.run())"
+```
+
+### Inspect the queue (SUPER_ADMIN)
+
+```bash
+curl -H "Cookie: tt_session=..." http://localhost:3000/api/v1/notifications/outbox?limit=20
+```
+
+### Test notification flow manually
+
+1. Log in as a customer, create a booking → check `/settings/notifications` for the `BOOKING_CONFIRMED` in-app row.
+2. Log in as the business owner, open `/dashboard/inbox` → reply in the chat → the customer's bell badge increments.
+3. In `/settings/notifications` toggle **SMS** off for `BOOKING_REMINDER` → save → future reminders will only be `IN_APP`.
+
+### Preferences API (for mobile / bots)
+
+```bash
+# GET matrix
+curl -H "Cookie: tt_session=..." http://localhost:3000/api/v1/notifications/preferences
+
+# PUT a subset of cells
+curl -X PUT -H "Cookie: tt_session=..." -H "Content-Type: application/json" \
+  -d '{"preferences":[{"eventType":"CHAT_MESSAGE","channel":"SMS","isEnabled":false}]}' \
+  http://localhost:3000/api/v1/notifications/preferences
+```
+
+---
+
+## 9. Troubleshooting
 
 The repo also includes production-ready files you can review:
 

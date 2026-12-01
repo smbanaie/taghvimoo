@@ -12,6 +12,7 @@ import { findUserByIdInMemory } from '@/lib/auth/user-store'
 import { getBookingByIdAnyHost } from '@/lib/bookings/store'
 import { formatJalali, toJalaliDisplay } from '@/lib/jalali/adapter'
 import { getBusinessById, requireBusinessRole } from '@/lib/tenants/repository'
+import { fa } from '@/lib/translations/fa'
 import { getTenantMemState } from '@/lib/tenants/store'
 import type { BusinessMemberRecord } from '@/lib/tenants/types'
 import { getChatMemState } from './store'
@@ -573,6 +574,28 @@ export async function sendChatMessage(params: {
   })
 
   const senderNames = await dbSenderNames(thread.businessId, [created])
+
+  // Materialise the notification-bell entry for the other party. The outbox row
+  // above is the delivery record; this row is what the bell/inbox reads.
+  const recipientUserId =
+    viewer === 'STAFF' ? thread.customerId : thread.business?.ownerId ?? null
+  if (recipientUserId) {
+    await prisma.inAppNotification
+      .create({
+        data: {
+          id: `ian_chat_${created.id}`,
+          userId: recipientUserId,
+          eventType: 'CHAT_MESSAGE',
+          title: fa.notifications.eventLabels.CHAT_MESSAGE,
+          body: `${senderNames.get(params.userId) ?? fa.notifications.messages.unknownSender}: ${body.slice(0, 140)}`,
+          href: viewer === 'CUSTOMER' ? '/dashboard/inbox' : '/account/inbox',
+        },
+      })
+      .catch(() => {
+        // Duplicate id (retry) or a recipient without a bell — never fail the send.
+      })
+  }
+
   return { data: mapDbMessage(created, senderNames) }
 }
 

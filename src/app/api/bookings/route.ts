@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
-import { sendBookingConfirmation } from '@/lib/notifications/service'
+import { notifyBookingConfirmed, notifyOwnerNewBooking } from '@/lib/notifications/booking-events'
 import { isDatabaseReady } from '@/lib/auth/session-helpers'
 import { getSessionFromRequest } from '@/lib/auth/session'
 import { formatJalali, normalizeDigits, toJalaliDisplay } from '@/lib/jalali/adapter'
@@ -658,14 +658,26 @@ export async function POST(req: NextRequest) {
     }
 
     const phone = normalizeDigits(attendeePhone).replace(/^0/, '+98 ').replace(/\s/g, '')
-    sendBookingConfirmation({
-      phone,
+    // Outbox only: the dispatcher delivers the SMS after the response is sent.
+    await notifyBookingConfirmed({
+      bookingId: id,
+      businessId: eventType.businessId ?? null,
+      customerUserId: session?.id ?? null,
+      customerPhone: phone,
+      customerName: attendeeName,
       eventTitle: titleFa,
       jalaliDate,
-      startTime: timeLabel(start),
-      attendeeName,
-    }).catch((err) => {
-      console.error('Confirmation SMS failed:', err)
+      timeLabel: timeLabel(start),
+    })
+    await notifyOwnerNewBooking({
+      bookingId: id,
+      businessId: eventType.businessId ?? null,
+      customerUserId: session?.id ?? null,
+      customerPhone: phone,
+      customerName: attendeeName,
+      eventTitle: titleFa,
+      jalaliDate,
+      timeLabel: timeLabel(start),
     })
 
     return NextResponse.json({

@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import {
   BarChart3,
+  BellRing,
   Building2,
   Calendar,
   Clock,
@@ -36,6 +37,7 @@ const NAV = [
   { href: '/dashboard/event-types', label: 'انواع رویداد', icon: 'layers' },
   { href: '/dashboard/bookings', label: 'نوبت‌های من', icon: 'calendar' },
   { href: '/dashboard/inbox', label: fa.chat.inboxNav, icon: 'chat' },
+  { href: '/settings/notifications', label: fa.notifications.nav, icon: 'bell' },
   { href: '/dashboard/clients', label: 'پروندهٔ مشتریان', icon: 'clients' },
   { href: '/dashboard/notes', label: 'یادداشت‌های خصوصی', icon: 'notes' },
   { href: '/dashboard/memberships', label: 'عضویت و باشگاه', icon: 'dumbbell' },
@@ -63,6 +65,8 @@ function NavIcon({ name }: { name: string }) {
       return <Calendar className="h-5 w-5" aria-hidden />
     case 'chat':
       return <MessageSquareText className="h-5 w-5" aria-hidden />
+    case 'bell':
+      return <BellRing className="h-5 w-5" aria-hidden />
     case 'clients':
       return <Contact className="h-5 w-5" aria-hidden />
     case 'notes':
