@@ -15,6 +15,7 @@ import {
   LayoutGrid,
   LogOut,
   MapPin,
+  MessageSquareText,
   NotebookPen,
   Plus,
   ShieldCheck,
@@ -25,6 +26,7 @@ import {
 } from 'lucide-react'
 import { fetchCurrentSession, logoutClient } from '@/lib/auth/session-client'
 import type { SessionUser } from '@/lib/auth/session'
+import { fa } from '@/lib/translations/fa'
 
 const NAV = [
   { href: '/dashboard', label: 'داشبورد', icon: 'grid' },
@@ -33,6 +35,7 @@ const NAV = [
   { href: '/dashboard/staff', label: 'پرسنل و متخصصان', icon: 'users' },
   { href: '/dashboard/event-types', label: 'انواع رویداد', icon: 'layers' },
   { href: '/dashboard/bookings', label: 'نوبت‌های من', icon: 'calendar' },
+  { href: '/dashboard/inbox', label: fa.chat.inboxNav, icon: 'chat' },
   { href: '/dashboard/clients', label: 'پروندهٔ مشتریان', icon: 'clients' },
   { href: '/dashboard/notes', label: 'یادداشت‌های خصوصی', icon: 'notes' },
   { href: '/dashboard/memberships', label: 'عضویت و باشگاه', icon: 'dumbbell' },
@@ -58,6 +61,8 @@ function NavIcon({ name }: { name: string }) {
       return <Layers className="h-5 w-5" aria-hidden />
     case 'calendar':
       return <Calendar className="h-5 w-5" aria-hidden />
+    case 'chat':
+      return <MessageSquareText className="h-5 w-5" aria-hidden />
     case 'clients':
       return <Contact className="h-5 w-5" aria-hidden />
     case 'notes':

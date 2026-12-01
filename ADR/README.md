@@ -14,6 +14,7 @@ This directory documents significant architectural, security, data-modeling, and
 | [0006](./0006-multi-tenant-scheduling-approvals-and-uploads.md) | Multi-Tenant Scheduling, Custom Intake Validation, Approval Queues & Header Uploads | Accepted | 2026-12-01 |
 | [0007](./0007-p2-payments-idempotency-memberships-and-referrals.md) | Phase P2 Payments Idempotency, 1% Fee Ledger, Gym Memberships, Coupons & Referrals | Accepted | 2026-12-01 |
 | [0008](./0008-p3-private-notes-and-client-dossiers.md) | Private Consultant Notes, Client Dossiers & Author-Only Isolation | Accepted | 2026-12-01 |
+| [0009](./0009-p3-in-app-chat-and-unified-inbox.md) | In-App Chat, Unified Inbox & Server-Sent Event Delivery | Accepted | 2026-12-01 |
 
 ---
 

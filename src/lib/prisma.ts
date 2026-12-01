@@ -1,6 +1,7 @@
 // src/lib/prisma.ts
 // Prisma client singleton for Next.js (prevents multiple instances in dev)
 import { PrismaClient } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
@@ -12,9 +13,13 @@ function createPrismaClient(): PrismaClient {
   }
 
   try {
-    const client = new PrismaClient({
-      log: process.env.NODE_ENV === 'development' ? ['query', 'error'] : ['error'],
-    });
+    // Query logging is opt-in: writing every statement to the dev console makes
+    // `next dev` several times slower and destabilises the E2E suite.
+    const logLevels: Prisma.LogLevel[] =
+      process.env.NODE_ENV === 'development' && process.env.PRISMA_LOG_QUERY === '1'
+        ? ['query', 'error']
+        : ['error'];
+    const client = new PrismaClient({ log: logLevels });
     if (process.env.NODE_ENV !== 'production') {
       globalForPrisma.prisma = client;
     }

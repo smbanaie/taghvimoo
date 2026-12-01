@@ -30,7 +30,12 @@ npm install
 # 3. Install Playwright browsers (Chromium only is needed)
 npx playwright install --with-deps chromium
 
-# 4. Start the dev server
+# 4. Start the local PostgreSQL cluster (Docker Compose, port 55433)
+npm run db:up
+npx prisma migrate deploy
+npm run db:seed        # optional demo data for marketplace / booking flows
+
+# 5. Start the dev server
 npm run dev
 ```
 
@@ -47,6 +52,9 @@ Open a browser and visit:
 | Event types | `/dashboard/event-types` | Manage bookable services |
 | Bookings | `/dashboard/bookings` | View / cancel / reschedule bookings |
 | Profile | `/dashboard/profile` | Edit name, phone, timezone, language |
+| Client dossiers | `/dashboard/clients` | Aggregated client history + private notes (P3-1) |
+| Staff inbox | `/dashboard/inbox` | Unified chat with customers, linked to bookings (P3-2) |
+| Customer inbox | `/account/inbox` | Customer side of the same conversations (P3-2) |
 
 > The app is RTL (right-to-left) with the Vazirmatn font and Jalali calendar for all date display/input.
 
@@ -166,7 +174,13 @@ npx playwright test --ui
 
 # View the last HTML report
 npx playwright show-report
+
+# Offline machine with a system Chrome/Edge instead of the bundled build
+PLAYWRIGHT_CHANNEL=chrome npx playwright test --workers=2
 ```
+
+> `npx playwright install` downloads browsers from a CDN. If that host is blocked,
+> point `PLAYWRIGHT_CHANNEL` at an installed browser (`chrome` or `msedge`) as shown above.
 
 ### Test → scenario mapping
 

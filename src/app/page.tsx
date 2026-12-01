@@ -253,6 +253,9 @@ export default async function HomePage() {
             <a href="/onboarding" className="hover:text-slate-900">
               ثبت کسب‌وکار
             </a>
+            <a href="/account/inbox" className="hover:text-slate-900">
+              پیام‌ها
+            </a>
             <a href="/dashboard" className="hover:text-slate-900">
               پنل مدیریت
             </a>

@@ -7,9 +7,9 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   workers: process.env.CI ? 1 : undefined,
-  // `next dev` compiles routes on demand, so multi-step flows can exceed the
-  // Playwright default of 30s on a cold cache.
-  timeout: 90_000,
+  // `next dev` compiles routes on demand, so a cold cache can take well over
+  // the Playwright defaults for both the test and its navigations.
+  timeout: 120_000,
   expect: { timeout: 15_000 },
   reporter: 'html',
 
@@ -18,14 +18,23 @@ export default defineConfig({
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
-    actionTimeout: 10000,
-    navigationTimeout: 30000,
+    // Also used as the default timeout for `page.request` / `request` calls,
+    // which hit routes that `next dev` compiles on first use.
+    actionTimeout: 30000,
+    navigationTimeout: 60000,
   },
 
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      use: {
+        ...devices['Desktop Chrome'],
+        // Offline/air-gapped machines can point Playwright at an already
+        // installed browser, e.g. PLAYWRIGHT_CHANNEL=chrome npm run test:e2e
+        ...(process.env.PLAYWRIGHT_CHANNEL
+          ? { channel: process.env.PLAYWRIGHT_CHANNEL }
+          : {}),
+      },
     },
   ],
 
@@ -33,6 +42,6 @@ export default defineConfig({
     command: 'npm run dev',
     url: 'http://localhost:3000',
     reuseExistingServer: !process.env.CI,
-    timeout: 120000,
+    timeout: 300_000,
   },
 });
