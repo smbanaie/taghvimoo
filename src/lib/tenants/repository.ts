@@ -10,12 +10,8 @@ import {
   listServicesForHostAndBusinesses,
 } from '@/lib/event-types/repository'
 import { registerSeededServiceInMemory } from '@/lib/event-types/store'
-import {
-  getCategoryById,
-  isValidBusinessSlug,
-  normalizeSlug,
-  resolveHeaderVisual,
-} from './presets'
+import { getCategoryById, isValidBusinessSlug, normalizeSlug, resolveHeaderVisual } from './presets'
+import { normalizeIranianPhone } from '@/lib/phone'
 import { getTenantMemState } from './store'
 import type {
   BranchRecord,
@@ -822,7 +818,9 @@ export async function addStaffMemberToBusiness(
     return { error: 'دسترسی غیرمجاز برای افزودن پرسنل.', status: 403 }
   }
 
-  const normalizedPhone = input.phoneNumber?.trim() || `+98999${Math.floor(1000000 + Math.random() * 8999999)}`
+  const normalizedPhone = input.phoneNumber?.trim()
+    ? normalizeIranianPhone(input.phoneNumber)
+    : `+98999${Math.floor(1000000 + Math.random() * 8999999)}`
 
   if (!(await isDatabaseReady())) {
     const state = getTenantMemState()

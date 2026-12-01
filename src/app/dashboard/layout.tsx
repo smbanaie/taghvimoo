@@ -8,12 +8,14 @@ import {
   Building2,
   Calendar,
   Clock,
+  Contact,
   Dumbbell,
   Gift,
   Layers,
   LayoutGrid,
   LogOut,
   MapPin,
+  NotebookPen,
   Plus,
   ShieldCheck,
   Ticket,
@@ -31,6 +33,8 @@ const NAV = [
   { href: '/dashboard/staff', label: 'پرسنل و متخصصان', icon: 'users' },
   { href: '/dashboard/event-types', label: 'انواع رویداد', icon: 'layers' },
   { href: '/dashboard/bookings', label: 'نوبت‌های من', icon: 'calendar' },
+  { href: '/dashboard/clients', label: 'پروندهٔ مشتریان', icon: 'clients' },
+  { href: '/dashboard/notes', label: 'یادداشت‌های خصوصی', icon: 'notes' },
   { href: '/dashboard/memberships', label: 'عضویت و باشگاه', icon: 'dumbbell' },
   { href: '/dashboard/coupons', label: 'کدهای تخفیف', icon: 'ticket' },
   { href: '/dashboard/finance', label: 'مالی و تسویه', icon: 'wallet' },
@@ -54,6 +58,10 @@ function NavIcon({ name }: { name: string }) {
       return <Layers className="h-5 w-5" aria-hidden />
     case 'calendar':
       return <Calendar className="h-5 w-5" aria-hidden />
+    case 'clients':
+      return <Contact className="h-5 w-5" aria-hidden />
+    case 'notes':
+      return <NotebookPen className="h-5 w-5" aria-hidden />
     case 'dumbbell':
       return <Dumbbell className="h-5 w-5" aria-hidden />
     case 'ticket':

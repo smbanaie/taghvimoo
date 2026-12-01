@@ -1,12 +1,22 @@
 services:
   db:
-    image: postgres:15-alpine
+    image: docker.arvancloud.ir/postgres:18-alpine
     environment:
       POSTGRES_DB: timetable
       POSTGRES_USER: timetable
       POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    ports:
+      # Exposed for local `npm run dev` (see DATABASE_URL in .env)
+      - "55433:5432"
     volumes:
-      - db_data:/var/lib/postgresql/data
+      # PostgreSQL 18 images keep PGDATA under /var/lib/postgresql/<major>/docker,
+      # so the persistent volume must cover the parent directory.
+      - db_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U timetable -d timetable"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
     secrets:
       - db_password
 

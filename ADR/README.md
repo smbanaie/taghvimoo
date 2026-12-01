@@ -13,6 +13,7 @@ This directory documents significant architectural, security, data-modeling, and
 | [0005](./0005-additive-multi-tenant-prisma-schema.md) | Additive Multi-Tenant Evolution of Prisma Schema | Accepted | 2026-12-01 |
 | [0006](./0006-multi-tenant-scheduling-approvals-and-uploads.md) | Multi-Tenant Scheduling, Custom Intake Validation, Approval Queues & Header Uploads | Accepted | 2026-12-01 |
 | [0007](./0007-p2-payments-idempotency-memberships-and-referrals.md) | Phase P2 Payments Idempotency, 1% Fee Ledger, Gym Memberships, Coupons & Referrals | Accepted | 2026-12-01 |
+| [0008](./0008-p3-private-notes-and-client-dossiers.md) | Private Consultant Notes, Client Dossiers & Author-Only Isolation | Accepted | 2026-12-01 |
 
 ---
 
