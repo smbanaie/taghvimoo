@@ -55,7 +55,17 @@ test.describe('SMS OTP Authentication — Iranian Phone Flow', () => {
     page,
   }) => {
     const phone = uniquePhone('1')
-    await signUpViaApi(page, phone)
+    await page.goto('/auth')
+    await page.fill('[data-testid="phone-input"]', phone)
+    const responsePromise = page.waitForResponse('**/api/auth/send-otp')
+    await page.click('[data-testid="send-otp-btn"]')
+    await responsePromise
+    await expect(page.locator('[data-testid="auth-message"]')).toContainText(
+      'کد تایید ارسال شد.',
+    )
+    // Should advance to OTP step
+    await expect(page.locator('[data-testid="otp-input"]')).toBeVisible()
+    await expect(page.locator('[data-testid="send-otp-btn"]')).toBeHidden()
     await expect(page.locator('[data-testid="otp-label"]')).toHaveText(
       'کد تایید ۶ رقمی',
     )
