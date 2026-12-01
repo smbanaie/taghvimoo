@@ -1,0 +1,83 @@
+// src/app/api/v1/businesses/[id]/route.ts
+import { NextRequest, NextResponse } from 'next/server'
+import { z } from 'zod'
+import { getSessionFromRequest } from '@/lib/auth/session'
+import {
+  getBusinessById,
+  listBranchesForBusiness,
+  listStaffForBusiness,
+  requireBusinessRole,
+  updateBusinessForAdmin,
+} from '@/lib/tenants/repository'
+
+const updateBusinessSchema = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  slug: z.string().trim().min(3).max(45).optional(),
+  categoryId: z.string().trim().min(1).optional(),
+  description: z.string().trim().max(1000).optional(),
+  headerType: z.enum(['CUSTOM', 'PRESET']).optional(),
+  headerImageUrl: z.string().trim().max(500).nullable().optional(),
+  presetThemeId: z.string().trim().max(60).optional(),
+  isPublic: z.boolean().optional(),
+  requiresApprovalDefault: z.boolean().optional(),
+  allowCashPayment: z.boolean().optional(),
+  allowOnlinePayment: z.boolean().optional(),
+})
+
+export async function GET(
+  req: NextRequest,
+  { params }: { params: { id: string } },
+) {
+  const session = getSessionFromRequest(req)
+  if (!session) {
+    return NextResponse.json({ error: 'برای دسترسی باید وارد شوید.' }, { status: 401 })
+  }
+
+  const member = await requireBusinessRole(params.id, session.id)
+  if (!member) {
+    return NextResponse.json({ error: 'دسترسی غیرمجاز.' }, { status: 403 })
+  }
+
+  const [business, branches, staff] = await Promise.all([
+    getBusinessById(params.id),
+    listBranchesForBusiness(params.id),
+    listStaffForBusiness(params.id),
+  ])
+
+  if (!business) {
+    return NextResponse.json({ error: 'کسب‌وکار یافت نشد.' }, { status: 404 })
+  }
+
+  return NextResponse.json({ business, branches, staff, myRole: member.role })
+}
+
+export async function PATCH(
+  req: NextRequest,
+  { params }: { params: { id: string } },
+) {
+  const session = getSessionFromRequest(req)
+  if (!session) {
+    return NextResponse.json({ error: 'برای دسترسی باید وارد شوید.' }, { status: 401 })
+  }
+
+  try {
+    const raw = await req.json()
+    const parsed = updateBusinessSchema.safeParse(raw)
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'اطلاعات نامعتبر است.' },
+        { status: 400 },
+      )
+    }
+
+    const result = await updateBusinessForAdmin(params.id, session.id, parsed.data)
+    if (result.error) {
+      return NextResponse.json({ error: result.error }, { status: result.status || 400 })
+    }
+
+    return NextResponse.json({ success: true, business: result.business })
+  } catch (err) {
+    console.error('update-business error:', err)
+    return NextResponse.json({ error: 'خطا در بروزرسانی کسب‌وکار.' }, { status: 500 })
+  }
+}

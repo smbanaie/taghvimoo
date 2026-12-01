@@ -1,0 +1,38 @@
+# Architecture Decision Records (ADRs) — time-table.ir
+
+This directory documents significant architectural, security, data-modeling, and platform decisions made for **time-table.ir**.
+
+## Index
+
+| ADR | Title | Status | Date |
+|---|---|---|---|
+| [0001](./0001-modular-monolith-and-shared-api.md) | Modular Monolith Core with Versioned REST API for Web, Mobile & Bots | Accepted | 2026-12-01 |
+| [0002](./0002-gregorian-utc-storage-jalali-presentation.md) | Gregorian UTC Storage with Jalali Presentation Layer (`Asia/Tehran`) | Accepted | 2026-12-01 |
+| [0003](./0003-multi-tenant-rbac-and-dual-auth.md) | Multi-Tenant RBAC & Dual Authentication (HttpOnly Web Cookie + Mobile Bearer JWT) | Accepted | 2026-12-01 |
+| [0004](./0004-integer-toman-1pct-ledger-and-outbox.md) | Integer Toman Currency, Immutable 1% Fee Ledger & Transactional Outbox | Accepted | 2026-12-01 |
+| [0005](./0005-additive-multi-tenant-prisma-schema.md) | Additive Multi-Tenant Evolution of Prisma Schema | Accepted | 2026-12-01 |
+| [0006](./0006-multi-tenant-scheduling-approvals-and-uploads.md) | Multi-Tenant Scheduling, Custom Intake Validation, Approval Queues & Header Uploads | Accepted | 2026-12-01 |
+| [0007](./0007-p2-payments-idempotency-memberships-and-referrals.md) | Phase P2 Payments Idempotency, 1% Fee Ledger, Gym Memberships, Coupons & Referrals | Accepted | 2026-12-01 |
+
+---
+
+## ADR Template (`NNNN-kebab-case-title.md`)
+
+```markdown
+# ADR NNNN: Short Title
+
+- **Status:** Proposed | Accepted | Superseded by ADR-XXXX
+- **Date:** YYYY-MM-DD
+- **Owners:** Engineering / Product
+
+## Context
+What problem, constraint, or requirement forced this decision?
+
+## Decision
+What did we choose to do?
+
+## Consequences
+- Positive trade-offs
+- Negative trade-offs / mitigations
+- Affected modules & invariants
+```

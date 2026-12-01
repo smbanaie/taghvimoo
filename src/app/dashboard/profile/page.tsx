@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { getSessionFromCookie } from '@/lib/auth/session-client'
+import { fetchCurrentSession } from '@/lib/auth/session-client'
 import type { SessionUser } from '@/lib/auth/session'
 
 export default function ProfilePage() {
@@ -19,17 +19,42 @@ export default function ProfilePage() {
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null)
 
   useEffect(() => {
-    const s = getSessionFromCookie()
-    if (s) {
+    let active = true
+    fetchCurrentSession().then(async (s) => {
+      if (!active) return
+      if (!s) {
+        setLoading(false)
+        return
+      }
       setSession(s)
-      setForm({
-        name: s.name ?? '',
-        phoneNumber: s.phoneNumber,
-        timezone: s.timezone ?? 'Asia/Tehran',
-        locale: s.locale ?? 'fa',
-      })
+      try {
+        const res = await fetch('/api/v1/profile', { credentials: 'include' })
+        const data = await res.json()
+        const u = data?.user ?? s
+        if (active) {
+          setForm({
+            name: u.name ?? '',
+            phoneNumber: u.phoneNumber ?? s.phoneNumber,
+            timezone: u.timezone ?? 'Asia/Tehran',
+            locale: u.locale ?? 'fa',
+          })
+        }
+      } catch {
+        if (active) {
+          setForm({
+            name: s.name ?? '',
+            phoneNumber: s.phoneNumber,
+            timezone: s.timezone ?? 'Asia/Tehran',
+            locale: s.locale ?? 'fa',
+          })
+        }
+      } finally {
+        if (active) setLoading(false)
+      }
+    })
+    return () => {
+      active = false
     }
-    setLoading(false)
   }, [])
 
   if (loading || !session) return null
@@ -38,13 +63,29 @@ export default function ProfilePage() {
     e.preventDefault()
     setSaving(true)
     setMessage(null)
+
     try {
-      // Simulate API save
-      await new Promise((r) => setTimeout(r, 800))
-      setSession({ ...session, ...form })
-      setMessage({ text: 'پروفایل با موفقیت ذخیره شد.', type: 'success' })
+      const res = await fetch('/api/v1/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          name: form.name,
+          timezone: form.timezone,
+          locale: form.locale,
+        }),
+      })
+      const data = await res.json()
+
+      if (!res.ok) {
+        setMessage({ text: data.error || 'خطا در ذخیره پروفایل.', type: 'error' })
+        return
+      }
+
+      setSession(data.user)
+      setMessage({ text: data.message || 'پروفایل با موفقیت ذخیره شد.', type: 'success' })
     } catch {
-      setMessage({ text: 'خطا در ذخیره پروفایل.', type: 'error' })
+      setMessage({ text: 'خطا در برقراری اتصال به سرور.', type: 'error' })
     } finally {
       setSaving(false)
     }
@@ -68,6 +109,7 @@ export default function ProfilePage() {
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               placeholder="احمد احمدی"
               className="field"
+              disabled={saving}
             />
           </div>
           <div>
@@ -75,7 +117,8 @@ export default function ProfilePage() {
             <input
               type="tel"
               value={form.phoneNumber}
-              onChange={(e) => setForm({ ...form, phoneNumber: e.target.value })}
+              readOnly
+              disabled
               placeholder="۰۹۱۲۳۴۵۶۷۸۹"
               className="field text-right"
             />
@@ -87,6 +130,7 @@ export default function ProfilePage() {
                 value={form.timezone}
                 onChange={(e) => setForm({ ...form, timezone: e.target.value })}
                 className="field"
+                disabled={saving}
               >
                 <option value="Asia/Tehran">تهران (Asia/Tehran)</option>
                 <option value="Asia/Dubai">دبی (Asia/Dubai)</option>
@@ -99,6 +143,7 @@ export default function ProfilePage() {
                 value={form.locale}
                 onChange={(e) => setForm({ ...form, locale: e.target.value })}
                 className="field"
+                disabled={saving}
               >
                 <option value="fa">فارسی</option>
                 <option value="en">English</option>
@@ -115,10 +160,11 @@ export default function ProfilePage() {
 
       {message && (
         <div
+          data-testid="profile-message"
           className={`rounded-xl border p-3 text-sm ${
             message.type === 'success'
-              ? 'bg-green-100 text-green-800 border-green-200'
-              : 'bg-red-100 text-red-800 border-red-200'
+              ? 'border-green-200 bg-green-100 text-green-800'
+              : 'border-red-200 bg-red-100 text-red-800'
           }`}
         >
           {message.text}

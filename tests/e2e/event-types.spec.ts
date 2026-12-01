@@ -10,14 +10,16 @@ test.describe('Event Types Management — Scenario 2', () => {
     await page.goto('/dashboard/event-types')
   })
 
-  test('should create a new event type with Persian title', async ({ page }) => {
+  test('should create a new event type with Persian title and persist across reload', async ({
+    page,
+  }) => {
     await expect(page.locator('h1').filter({ hasText: 'انواع رویداد' })).toBeVisible()
 
     await page.click('button:has-text("افزودن نوع رویداد")')
 
     const titleInputs = page.locator('input[placeholder*="مثال"]')
-    await titleInputs.first().fill('مشاوره careers')
-    await titleInputs.nth(1).fill('مشاوره careers')
+    await titleInputs.first().fill('مشاوره فنی')
+    await titleInputs.nth(1).fill('مشاوره فنی')
     await page.fill('textarea', 'جلسه مشاوره ۳۰ دقیقه‌ای')
     const durationInputs = page.locator('input[type="number"]')
     await durationInputs.first().fill('30')
@@ -26,8 +28,11 @@ test.describe('Event Types Management — Scenario 2', () => {
     await page.click('button:has-text("ذخیره")')
 
     const rows = page.locator('tbody tr')
-    await expect(rows.last()).toContainText('مشاوره careers')
-    await expect(rows.last()).toContainText('دقیقه') // duration text includes Persian digits or ASCII
+    await expect(rows.last()).toContainText('مشاوره فنی')
+    await expect(rows.last()).toContainText('دقیقه')
     await expect(rows.last()).toContainText('فعال')
+
+    await page.reload()
+    await expect(page.locator('tbody tr').last()).toContainText('مشاوره فنی')
   })
 })

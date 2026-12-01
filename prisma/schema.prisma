@@ -7,109 +7,734 @@ generator client {
   provider = "prisma-client-js"
 }
 
-model User {
-  id            String    @id @default(uuid())
-  phoneNumber   String    @unique
-  name          String?
-  timezone      String    @default("Asia/Tehran")
-  locale        String    @default("fa")
-  email         String?   @unique
-  emailVerified Boolean   @default(false)
-  phoneVerified Boolean   @default(false)
-  imageUrl      String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+enum PlatformRole {
+  USER
+  SUPER_ADMIN
+}
 
-  bookings      Booking[]
-  eventTypes    EventType[]
-  availability  Availability[]
-  busyTimes     BusyTime[]
+enum HeaderType {
+  CUSTOM
+  PRESET
+}
+
+enum BusinessStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum BusinessMemberRole {
+  OWNER
+  ADMIN
+  BRANCH_MANAGER
+  STAFF
+}
+
+enum ServiceKind {
+  APPOINTMENT
+  GROUP_CLASS
+  GYM_PASS
+}
+
+enum IntakeFieldType {
+  TEXT
+  TEXTAREA
+  NUMBER
+  SELECT
+  MULTI_SELECT
+  CHECKBOX
+  JALALI_DATE
+  FILE
+}
+
+enum BillingCycle {
+  MONTHLY
+  QUARTERLY
+  SESSION_PACK
+}
+
+enum MembershipStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+enum SourceChannel {
+  WEB
+  MOBILE_ANDROID
+  MOBILE_IOS
+  TELEGRAM
+  INSTAGRAM
+}
+
+enum PaymentMethod {
+  ONLINE
+  CASH
+  MEMBERSHIP
+  FREE
+}
+
+enum PaymentStatus {
+  UNPAID
+  PAID
+  REFUNDED
+  SETTLED_CASH
+}
+
+enum RescheduleStatus {
+  PENDING
+  APPROVED
+  DECLINED
+}
+
+enum PaymentGateway {
+  ZARINPAL
+  IDPAY
+  CASH
+}
+
+enum TransactionStatus {
+  INITIATED
+  VERIFIED
+  FAILED
+  REFUNDED
+}
+
+enum LedgerEntryType {
+  MERCHANT_CREDIT
+  PLATFORM_FEE_1PCT
+  CASH_FEE_OWED
+  PAYOUT_DEBIT
+  REFUND_DEBIT
+  REFERRAL_BONUS
+}
+
+enum PayoutStatus {
+  PENDING
+  PROCESSING
+  PAID
+  REJECTED
+}
+
+enum CouponDiscountType {
+  PERCENT
+  FIXED
+}
+
+enum RewardTrigger {
+  SIGNUP
+  FIRST_PAID_BOOKING
+}
+
+enum RewardType {
+  WALLET_CREDIT
+  PREMIUM_DAYS
+  FEE_WAIVER
+}
+
+enum RewardStatus {
+  PENDING
+  GRANTED
+}
+
+enum NoteVisibility {
+  AUTHOR_ONLY
+  BUSINESS_STAFF
+}
+
+enum ChatSenderType {
+  CUSTOMER
+  STAFF
+  SYSTEM
+}
+
+enum NotificationChannel {
+  SMS
+  PUSH
+  TELEGRAM
+  IN_APP
+  EMAIL
+}
+
+enum OutboxStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+model User {
+  id               String       @id @default(uuid())
+  phoneNumber      String       @unique
+  name             String?
+  timezone         String       @default("Asia/Tehran")
+  locale           String       @default("fa")
+  email            String?      @unique
+  emailVerified    Boolean      @default(false)
+  phoneVerified    Boolean      @default(false)
+  imageUrl         String?
+  platformRole     PlatformRole @default(USER)
+  telegramChatId   String?      @unique
+  instagramPsid    String?      @unique
+  referralCode     String?      @unique
+  referredByUserId String?
+  referredByUser   User?        @relation("UserReferrals", fields: [referredByUserId], references: [id], onDelete: SetNull)
+  referredUsers    User[]       @relation("UserReferrals")
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  bookings              Booking[]                @relation("BookingHost")
+  customerBookings      Booking[]                @relation("BookingCustomer")
+  eventTypes            EventType[]
+  availability          Availability[]
+  busyTimes             BusyTime[]
+  refreshTokens         RefreshToken[]
+  ownedBusinesses       Business[]               @relation("BusinessOwner")
+  memberships           BusinessMember[]
+  customerMemberships   CustomerMembership[]
+  rescheduleRequests    RescheduleRequest[]
+  paymentTransactions   PaymentTransaction[]
+  processedPayouts      PayoutRequest[]          @relation("ProcessedPayouts")
+  referrerRewards       ReferralReward[]         @relation("ReferrerRewards")
+  referredRewards       ReferralReward[]         @relation("ReferredRewards")
+  customerClientNotes   ClientNote[]             @relation("NoteCustomer")
+  customerChatThreads   ChatThread[]             @relation("ChatCustomer")
+  chatMessages          ChatMessage[]
+  notificationPrefs     NotificationPreference[]
+  notificationOutboxes  NotificationOutbox[]
+}
+
+model RefreshToken {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash  String    @unique
+  deviceInfo String?
+  fcmToken   String?
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model VerificationToken {
-  id        String   @id @default(uuid())
+  id         String   @id @default(uuid())
   identifier String
-  token     String   // hashed OTP
-  expires   DateTime
-  createdAt DateTime @default(now())
+  token      String // hashed OTP
+  expires    DateTime
+  createdAt  DateTime @default(now())
 
   @@index([identifier])
   @@index([expires])
 }
 
-model EventType {
-  id              String   @id @default(uuid())
-  userId          String
-  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  title           String
-  titleFa         String?
-  description     String?
-  descriptionFa   String?
-  duration        Int      // minutes
-  isActive        Boolean  @default(true)
-  bookingMinLead  Int      @default(60) // minutes
-  createdAt       DateTime @default(now())
+model Business {
+  id                      String         @id @default(uuid())
+  ownerId                 String
+  owner                   User           @relation("BusinessOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  name                    String
+  slug                    String         @unique
+  categoryId              String?
+  description             String?
+  headerType              HeaderType     @default(PRESET)
+  headerImageUrl          String?
+  presetThemeId           String?
+  logoUrl                 String?
+  isPublic                Boolean        @default(true)
+  status                  BusinessStatus @default(ACTIVE)
+  requiresApprovalDefault Boolean        @default(false)
+  allowCashPayment        Boolean        @default(true)
+  allowOnlinePayment      Boolean        @default(true)
+  createdAt               DateTime       @default(now())
+  updatedAt               DateTime       @updatedAt
 
-  bookings        Booking[]
+  branches            Branch[]
+  members             BusinessMember[]
+  services            EventType[]
+  availabilityRules   Availability[]
+  busyOverrides       BusyTime[]
+  membershipPlans     MembershipPlan[]
+  customerMemberships CustomerMembership[]
+  bookings            Booking[]
+  paymentTransactions PaymentTransaction[]
+  ledgerEntries       LedgerEntry[]
+  payoutRequests      PayoutRequest[]
+  coupons             Coupon[]
+  clientNotes         ClientNote[]
+  chatThreads         ChatThread[]
+
+  @@index([ownerId])
+  @@index([isPublic, status, createdAt])
+  @@index([categoryId])
+}
+
+model Branch {
+  id           String   @id @default(uuid())
+  businessId   String
+  business     Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  name         String
+  city         String
+  neighborhood String?
+  address      String?
+  latitude     Float?
+  longitude    Float?
+  phone        String?
+  isDefault    Boolean  @default(false)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  members           BusinessMember[]
+  services          EventType[]
+  availabilityRules Availability[]
+  busyOverrides     BusyTime[]
+  membershipPlans   MembershipPlan[]
+  bookings          Booking[]
+
+  @@index([businessId, isActive])
+  @@index([city, neighborhood])
+}
+
+model BusinessMember {
+  id             String             @id @default(uuid())
+  businessId     String
+  business       Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branchId       String?
+  branch         Branch?            @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  userId         String
+  user           User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           BusinessMemberRole @default(STAFF)
+  displayName    String
+  specialtyTitle String?
+  bio            String?
+  avatarUrl      String?
+  isBookable     Boolean            @default(true)
+  isActive       Boolean            @default(true)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  services          ServiceStaff[]
+  availabilityRules Availability[]
+  busyOverrides     BusyTime[]
+  assignedBookings  Booking[]      @relation("AssignedStaffBookings")
+  authoredNotes     ClientNote[]   @relation("AuthoredNotes")
+
+  @@unique([businessId, userId])
+  @@index([businessId, isBookable, isActive])
+  @@index([branchId])
+}
+
+model EventType {
+  id               String      @id @default(uuid())
+  userId           String
+  user             User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  businessId       String?
+  business         Business?   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branchId         String?
+  branch           Branch?     @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  serviceKind      ServiceKind @default(APPOINTMENT)
+  title            String
+  titleFa          String?
+  description      String?
+  descriptionFa    String?
+  duration         Int // minutes
+  bufferBeforeMin  Int         @default(0)
+  bufferAfterMin   Int         @default(0)
+  capacity         Int         @default(1)
+  priceToman       Int         @default(0)
+  requiresApproval Boolean     @default(false)
+  allowCash        Boolean     @default(true)
+  allowOnline      Boolean     @default(true)
+  isActive         Boolean     @default(true)
+  bookingMinLead   Int         @default(60) // minutes
+  createdAt        DateTime    @default(now())
+
+  bookings         Booking[]
+  staffAssignments ServiceStaff[]
+  intakeFields     IntakeFormField[]
+
   @@index([userId])
+  @@index([businessId, isActive])
   @@index([isActive])
 }
 
+model ServiceStaff {
+  serviceId String
+  service   EventType      @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  memberId  String
+  member    BusinessMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@id([serviceId, memberId])
+  @@index([memberId])
+}
+
+model IntakeFormField {
+  id          String          @id @default(uuid())
+  serviceId   String
+  service     EventType       @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  key         String
+  labelFa     String
+  fieldType   IntakeFieldType @default(TEXT)
+  optionsJson Json?
+  isRequired  Boolean         @default(false)
+  sortOrder   Int             @default(0)
+  createdAt   DateTime        @default(now())
+
+  answers BookingIntakeAnswer[]
+
+  @@unique([serviceId, key])
+  @@index([serviceId, sortOrder])
+}
+
+model MembershipPlan {
+  id             String       @id @default(uuid())
+  businessId     String
+  business       Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branchId       String?
+  branch         Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  nameFa         String
+  billingCycle   BillingCycle
+  durationDays   Int
+  sessionCredits Int?
+  priceToman     Int
+  isActive       Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  customerMemberships CustomerMembership[]
+  paymentTransactions PaymentTransaction[]
+
+  @@index([businessId, isActive])
+}
+
+model CustomerMembership {
+  id               String           @id @default(uuid())
+  planId           String
+  plan             MembershipPlan   @relation(fields: [planId], references: [id], onDelete: Restrict)
+  customerId       String
+  customer         User             @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  businessId       String
+  business         Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  remainingCredits Int?
+  startsAt         DateTime
+  expiresAt        DateTime
+  status           MembershipStatus @default(ACTIVE)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  bookings Booking[]
+
+  @@index([customerId, businessId, status])
+  @@index([expiresAt])
+}
+
 model Availability {
-  id        String   @id @default(uuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  weekday   Int      // 0 = Saturday (Iranian week start)
-  startTime String   // HH:MM
-  endTime   String   // HH:MM
-  isActive  Boolean  @default(true)
+  id         String          @id @default(uuid())
+  userId     String
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  businessId String?
+  business   Business?       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branchId   String?
+  branch     Branch?         @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  memberId   String?
+  member     BusinessMember? @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  weekday    Int // 0 = Saturday (Iranian week start)
+  startTime  String // HH:MM
+  endTime    String // HH:MM
+  isActive   Boolean         @default(true)
 
   @@index([userId, weekday])
+  @@index([businessId, memberId, weekday])
 }
 
 model BusyTime {
-  id       String   @id @default(uuid())
-  userId   String
-  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  startAt  DateTime
-  endAt    DateTime
-  reason   String?
+  id         String          @id @default(uuid())
+  userId     String
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  businessId String?
+  business   Business?       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branchId   String?
+  branch     Branch?         @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  memberId   String?
+  member     BusinessMember? @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  startAt    DateTime
+  endAt      DateTime
+  reason     String?
+  isFullDay  Boolean         @default(false)
 
   @@index([userId, startAt, endAt])
+  @@index([memberId, startAt, endAt])
 }
 
 model Booking {
-  id                String   @id @default(uuid())
-  eventTypeId       String
-  eventType         EventType @relation(fields: [eventTypeId], references: [id])
-  userId            String?
-  user              User?     @relation(fields: [userId], references: [id])
-  attendeeName      String
-  attendeePhone     String
-  attendeeEmail     String?
-  startTime         DateTime  // stored Gregorian/ISO
-  endTime           DateTime  // stored Gregorian/ISO
-  status            String    @default("pending") // pending, confirmed, cancelled, rescheduled
-  jalaliDateFa      String?   // display-only Jalali string
-  notes             String?
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  id                   String              @id @default(uuid())
+  eventTypeId          String
+  eventType            EventType           @relation(fields: [eventTypeId], references: [id])
+  userId               String?
+  user                 User?               @relation("BookingHost", fields: [userId], references: [id])
+  businessId           String?
+  business             Business?           @relation(fields: [businessId], references: [id], onDelete: SetNull)
+  branchId             String?
+  branch               Branch?             @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  staffMemberId        String?
+  staffMember          BusinessMember?     @relation("AssignedStaffBookings", fields: [staffMemberId], references: [id], onDelete: SetNull)
+  customerId           String?
+  customer             User?               @relation("BookingCustomer", fields: [customerId], references: [id], onDelete: SetNull)
+  attendeeName         String
+  attendeePhone        String
+  attendeeEmail        String?
+  startTime            DateTime // stored Gregorian UTC
+  endTime              DateTime // stored Gregorian UTC
+  status               String              @default("pending")
+  sourceChannel        SourceChannel       @default(WEB)
+  paymentMethod        PaymentMethod       @default(FREE)
+  paymentStatus        PaymentStatus       @default(UNPAID)
+  grossAmountToman     Int                 @default(0)
+  discountAmountToman  Int                 @default(0)
+  netAmountToman       Int                 @default(0)
+  platformFeeToman     Int                 @default(0)
+  couponId             String?
+  coupon               Coupon?             @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  customerMembershipId String?
+  customerMembership   CustomerMembership? @relation(fields: [customerMembershipId], references: [id], onDelete: SetNull)
+  jalaliDateFa         String? // display-only Jalali string
+  notes                String?
+  rejectionReason      String?
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+
+  intakeAnswers       BookingIntakeAnswer[]
+  rescheduleRequests  RescheduleRequest[]
+  paymentTransactions PaymentTransaction[]
+  clientNotes         ClientNote[]
+  chatThreads         ChatThread[]
 
   @@index([eventTypeId, startTime])
   @@index([userId, status])
+  @@index([businessId, status, startTime])
+  @@index([staffMemberId, startTime, endTime])
   @@index([startTime, endTime]) // conflict detection
   @@index([attendeePhone])
 }
 
+model BookingIntakeAnswer {
+  id        String          @id @default(uuid())
+  bookingId String
+  booking   Booking         @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  fieldId   String
+  field     IntakeFormField @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  valueJson Json
+  createdAt DateTime        @default(now())
+
+  @@unique([bookingId, fieldId])
+}
+
+model RescheduleRequest {
+  id                String           @id @default(uuid())
+  bookingId         String
+  booking           Booking          @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  requestedByUserId String?
+  requestedByUser   User?            @relation(fields: [requestedByUserId], references: [id], onDelete: SetNull)
+  proposedStartTime DateTime
+  proposedEndTime   DateTime
+  reason            String?
+  status            RescheduleStatus @default(PENDING)
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  @@index([bookingId, status])
+}
+
+model PaymentTransaction {
+  id               String            @id @default(uuid())
+  bookingId        String?
+  booking          Booking?          @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  membershipId     String?
+  membership       MembershipPlan?   @relation(fields: [membershipId], references: [id], onDelete: SetNull)
+  businessId       String
+  business         Business          @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  customerId       String?
+  customer         User?             @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  gateway          PaymentGateway
+  authority        String            @unique
+  refId            String?           @unique
+  amountToman      Int
+  platformFeeToman Int
+  merchantNetToman Int
+  status           TransactionStatus @default(INITIATED)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  ledgerEntries LedgerEntry[]
+
+  @@index([businessId, status])
+  @@index([bookingId])
+}
+
+model LedgerEntry {
+  id                String              @id @default(uuid())
+  businessId        String?
+  business          Business?           @relation(fields: [businessId], references: [id], onDelete: SetNull)
+  transactionId     String?
+  transaction       PaymentTransaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  entryType         LedgerEntryType
+  amountToman       Int
+  balanceAfterToman Int
+  createdAt         DateTime            @default(now())
+
+  @@index([businessId, createdAt])
+  @@index([transactionId])
+}
+
+model PayoutRequest {
+  id                 String       @id @default(uuid())
+  businessId         String
+  business           Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  amountToman        Int
+  shebaNumber        String
+  status             PayoutStatus @default(PENDING)
+  processedByAdminId String?
+  processedByAdmin   User?        @relation("ProcessedPayouts", fields: [processedByAdminId], references: [id], onDelete: SetNull)
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  @@index([businessId, status])
+}
+
+model Coupon {
+  id             String             @id @default(uuid())
+  businessId     String
+  business       Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  code           String
+  discountType   CouponDiscountType
+  discountValue  Int
+  maxUses        Int?
+  usedCount      Int                @default(0)
+  perUserLimit   Int                @default(1)
+  minAmountToman Int                @default(0)
+  validFrom      DateTime?
+  validUntil     DateTime?
+  isActive       Boolean            @default(true)
+  createdAt      DateTime           @default(now())
+
+  bookings Booking[]
+
+  @@unique([businessId, code])
+  @@index([businessId, isActive])
+}
+
+model ReferralReward {
+  id             String        @id @default(uuid())
+  referrerUserId String
+  referrerUser   User          @relation("ReferrerRewards", fields: [referrerUserId], references: [id], onDelete: Cascade)
+  referredUserId String
+  referredUser   User          @relation("ReferredRewards", fields: [referredUserId], references: [id], onDelete: Cascade)
+  triggerEvent   RewardTrigger
+  rewardType     RewardType
+  rewardValue    Int
+  status         RewardStatus  @default(PENDING)
+  createdAt      DateTime      @default(now())
+  grantedAt      DateTime?
+
+  @@index([referrerUserId, status])
+  @@index([referredUserId])
+}
+
+model ClientNote {
+  id              String         @id @default(uuid())
+  businessId      String
+  business        Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  authorMemberId  String
+  authorMember    BusinessMember @relation("AuthoredNotes", fields: [authorMemberId], references: [id], onDelete: Cascade)
+  customerId      String
+  customer        User           @relation("NoteCustomer", fields: [customerId], references: [id], onDelete: Cascade)
+  bookingId       String?
+  booking         Booking?       @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  visibility      NoteVisibility @default(AUTHOR_ONLY)
+  title           String
+  content         String
+  checklistJson   Json?
+  colorTag        String?
+  attachmentsJson Json?
+  isArchived      Boolean        @default(false)
+  deletedAt       DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([businessId, authorMemberId, deletedAt])
+  @@index([businessId, customerId, deletedAt])
+}
+
+model ChatThread {
+  id            String        @id @default(uuid())
+  businessId    String
+  business      Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  customerId    String
+  customer      User          @relation("ChatCustomer", fields: [customerId], references: [id], onDelete: Cascade)
+  bookingId     String?
+  booking       Booking?      @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  lastMessageAt DateTime      @default(now())
+  createdAt     DateTime      @default(now())
+
+  messages ChatMessage[]
+
+  @@unique([businessId, customerId, bookingId])
+  @@index([businessId, lastMessageAt])
+  @@index([customerId, lastMessageAt])
+}
+
+model ChatMessage {
+  id              String         @id @default(uuid())
+  threadId        String
+  thread          ChatThread     @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  senderUserId    String?
+  senderUser      User?          @relation(fields: [senderUserId], references: [id], onDelete: SetNull)
+  senderType      ChatSenderType
+  body            String
+  attachmentsJson Json?
+  readAt          DateTime?
+  createdAt       DateTime       @default(now())
+
+  @@index([threadId, createdAt])
+}
+
+model NotificationPreference {
+  id        String              @id @default(uuid())
+  userId    String
+  user      User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel   NotificationChannel
+  eventType String
+  isEnabled Boolean             @default(true)
+
+  @@unique([userId, channel, eventType])
+}
+
+model NotificationOutbox {
+  id             String              @id @default(uuid())
+  userId         String?
+  user           User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
+  channel        NotificationChannel
+  eventType      String
+  payloadJson    Json
+  status         OutboxStatus        @default(PENDING)
+  attempts       Int                 @default(0)
+  nextRetryAt    DateTime?
+  idempotencyKey String              @unique
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  @@index([status, nextRetryAt])
+}
+
 model SmsLog {
-  id         String   @id @default(uuid())
-  phone      String
-  provider   String   // kavenegar, sms_ir, farazsms, ghasedak
-  messageType String  // otp, confirmation, reminder, cancellation
-  status     String   // sent, failed, delivered
-  providerId String?
-  error      String?
-  createdAt  DateTime @default(now())
+  id          String   @id @default(uuid())
+  phone       String
+  provider    String // kavenegar, sms_ir, farazsms, ghasedak
+  messageType String // otp, confirmation, reminder, cancellation
+  status      String // sent, failed, delivered
+  providerId  String?
+  error       String?
+  createdAt   DateTime @default(now())
 
   @@index([phone, createdAt])
 }

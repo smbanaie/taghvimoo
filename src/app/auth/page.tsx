@@ -1,15 +1,25 @@
 'use client'
 
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import { Button } from '@/components/ui/button'
 import { normalizeDigits } from '@/lib/jalali/adapter'
 
 export default function PhoneLoginPage() {
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState('')
+  const [referralCode, setReferralCode] = useState('')
   const [step, setStep] = useState<'phone' | 'otp'>('phone')
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null)
   const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    try {
+      const refParam = new URLSearchParams(window.location.search).get('ref')
+      if (refParam) setReferralCode(refParam.trim().toUpperCase())
+    } catch {
+      // ignore
+    }
+  }, [])
 
   const handleSendOtp = useCallback(async (e: React.FormEvent) => {
     e.preventDefault()
@@ -49,7 +59,11 @@ export default function PhoneLoginPage() {
       const res = await fetch('/api/auth/verify-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phoneNumber: normalized, code }),
+        body: JSON.stringify({
+          phoneNumber: normalized,
+          code,
+          ...(referralCode ? { referralCode } : {}),
+        }),
       })
       const data = await res.json()
 
@@ -68,7 +82,7 @@ export default function PhoneLoginPage() {
     } finally {
       setLoading(false)
     }
-  }, [phone, code])
+  }, [phone, code, referralCode])
 
   return (
     <div className="relative flex min-h-screen flex-col bg-[#FAFAF8]" data-testid="auth-page">

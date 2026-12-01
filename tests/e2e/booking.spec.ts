@@ -40,7 +40,7 @@ test.describe('Public Booking Flow — Persian', () => {
   }) => {
     await page.click('[data-testid="event-consultation"]')
 
-    // Set today's date (2026-10-28 → Jalali 1405/08/06)
+    // Set 2026-10-28 -> Jalali 1405/08/06
     await page.fill('[data-testid="jalali-date-input"]', '2026-10-28')
 
     const display = page.locator('[data-testid="jalali-date-display"]')
@@ -48,7 +48,7 @@ test.describe('Public Booking Flow — Persian', () => {
     await expect(display).toContainText('آبان')
   })
 
-  test('should complete full booking flow: event → date → attendee → confirm', async ({
+  test('should complete full booking flow: event → date → slot → attendee → confirm', async ({
     page,
   }) => {
     // Step 1: Select event
@@ -57,13 +57,21 @@ test.describe('Public Booking Flow — Persian', () => {
       'انتخاب تاریخ و زمان',
     )
 
-    // Step 2: Select date (a fresh day per run so re-runs don't hit the
-    // same slot, which the API correctly rejects as already booked)
-    const dayOffset = Math.floor(Math.random() * 300) + 30
-    const bookingDate = new Date(Date.UTC(2027, 0, 1) + dayOffset * 86400000)
+    // Step 2: Select a non-Friday date (Saturday + 0..5 days) so slots are open
+    const base = Date.UTC(2027, 0, 2) // 2027-01-02 (Saturday)
+    const weekOffset = Math.floor(Math.random() * 45) * 7
+    const dayInWeek = Math.floor(Math.random() * 6) // Sat..Thu
+    const bookingDate = new Date(base + (weekOffset + dayInWeek) * 86400000)
       .toISOString()
       .slice(0, 10)
+
     await page.fill('[data-testid="jalali-date-input"]', bookingDate)
+
+    // Pick first computed Tehran time slot
+    const firstSlot = page.locator('[data-testid="slot-option"]').first()
+    await expect(firstSlot).toBeVisible()
+    await firstSlot.click()
+
     await page.click('[data-testid="continue-to-attendee"]')
     await expect(page.locator('[data-testid="attendee-title"]')).toHaveText(
       'اطلاعات مشترک',

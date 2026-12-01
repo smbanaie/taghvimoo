@@ -7,6 +7,8 @@ import { getSmsAdapter } from '@/lib/sms/service';
 import { prisma } from '@/lib/prisma';
 import { normalizeDigits } from '@/lib/jalali/adapter';
 import { setOtp } from '@/lib/auth/otp-store';
+import { getAuthSecret } from '@/lib/auth/secret';
+import { isDatabaseReady } from '@/lib/auth/session-helpers';
 
 const RATE_LIMIT_WINDOW = 10 * 60 * 1000; // 10 minutes
 const MAX_OTP_PER_WINDOW = process.env.NODE_ENV === 'development' ? 100 : 3;
@@ -29,12 +31,8 @@ function normalizePhone(phone: string): string {
   return normalizeDigits(phone).replace(/^0/, '+98 ').replace(/\s/g, '');
 }
 
-function hasDatabase(): boolean {
-  return Boolean(process.env.DATABASE_URL);
-}
-
 async function storeOtp(phone: string, code: string, expiresAt: Date) {
-  if (hasDatabase()) {
+  if (await isDatabaseReady()) {
     const hashedCode = await hashCode(code);
     const existing = await prisma.verificationToken.findFirst({
       where: { identifier: phone },
@@ -183,7 +181,7 @@ export async function POST(req: NextRequest) {
 
 async function hashCode(code: string): Promise<string> {
   const encoder = new TextEncoder();
-  const data = encoder.encode(code + process.env.NEXTAUTH_SECRET);
+  const data = encoder.encode(code + getAuthSecret());
   const hashBuffer = await crypto.subtle.digest('SHA-256', data);
   const hashArray = Array.from(new Uint8Array(hashBuffer));
   return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');

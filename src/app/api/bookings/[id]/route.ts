@@ -1,16 +1,63 @@
 // src/app/api/bookings/[id]/route.ts
-// PATCH /api/bookings/:id -> cancel one of the signed-in host's bookings
+// PATCH /api/bookings/:id -> approve, reject, cancel, or reschedule a booking
 import { NextRequest, NextResponse } from 'next/server'
+import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
-import { hasDatabase } from '@/lib/auth/session-helpers'
-import { getSession } from '@/lib/auth/session'
-import { updateBooking } from '@/lib/bookings/store'
+import { isDatabaseReady } from '@/lib/auth/session-helpers'
+import { getSessionFromRequest } from '@/lib/auth/session'
+import { formatJalali, normalizeDigits, toJalaliDisplay } from '@/lib/jalali/adapter'
+import {
+  getBookingByIdAnyHost,
+  hasOverlap,
+  updateBooking,
+} from '@/lib/bookings/store'
+import {
+  sendBookingCancellation,
+  sendBookingConfirmation,
+  sendBookingReschedule,
+} from '@/lib/notifications/service'
+import { requireBusinessRole } from '@/lib/tenants/repository'
+import { refundMembershipCredit } from '@/lib/finance/repository'
+
+const patchBookingSchema = z.object({
+  action: z.enum(['approve', 'reject', 'cancel', 'reschedule']).optional(),
+  status: z.enum(['cancelled', 'confirmed', 'rejected']).optional(),
+  rejectionReason: z.string().trim().max(400).optional(),
+  startTime: z.string().optional(),
+  endTime: z.string().optional(),
+})
+
+function timeLabel(date: Date): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Tehran',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date)
+}
+
+async function canManageBooking(params: {
+  bookingHostId: string | null
+  bookingBusinessId: string | null
+  sessionUserId: string
+}): Promise<boolean> {
+  if (params.bookingHostId === params.sessionUserId) return true
+  if (params.bookingBusinessId) {
+    const member = await requireBusinessRole(
+      params.bookingBusinessId,
+      params.sessionUserId,
+      ['OWNER', 'ADMIN', 'BRANCH_MANAGER', 'STAFF'],
+    )
+    return Boolean(member)
+  }
+  return false
+}
 
 export async function PATCH(
   req: NextRequest,
   { params }: { params: { id: string } },
 ) {
-  const session = getSession()
+  const session = getSessionFromRequest(req)
   if (!session) {
     return NextResponse.json(
       { error: 'برای دسترسی باید وارد شوید.' },
@@ -19,41 +66,342 @@ export async function PATCH(
   }
 
   try {
-    const body = await req.json().catch(() => ({}))
-    const status = body?.status ?? 'cancelled'
+    const raw = await req.json().catch(() => ({}))
+    const parsed = patchBookingSchema.safeParse(raw)
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: 'درخواست نامعتبر است.' },
+        { status: 400 },
+      )
+    }
 
-    if (status !== 'cancelled') {
+    const { action, status, rejectionReason, startTime, endTime } = parsed.data
+    const dbReady = await isDatabaseReady()
+
+    // Case 1: Reschedule
+    if (startTime || action === 'reschedule') {
+      if (!startTime) {
+        return NextResponse.json({ error: 'زمان شروع جدید الزامی است.' }, { status: 400 })
+      }
+      const nextStart = new Date(startTime)
+      if (isNaN(nextStart.getTime())) {
+        return NextResponse.json(
+          { error: 'زمان شروع جدید معتبر نیست.' },
+          { status: 400 },
+        )
+      }
+
+      if (dbReady) {
+        const existing = await prisma.booking.findUnique({
+          where: { id: params.id },
+          include: { eventType: { select: { title: true, titleFa: true, duration: true, capacity: true } } },
+        })
+        if (
+          !existing ||
+          !(await canManageBooking({
+            bookingHostId: existing.userId,
+            bookingBusinessId: existing.businessId,
+            sessionUserId: session.id,
+          }))
+        ) {
+          return NextResponse.json({ error: 'نوبت یافت نشد.' }, { status: 404 })
+        }
+
+        const durationMs =
+          existing.endTime.getTime() - existing.startTime.getTime() ||
+          (existing.eventType?.duration ?? 30) * 60000
+        const nextEnd = endTime
+          ? new Date(endTime)
+          : new Date(nextStart.getTime() + durationMs)
+
+        if (isNaN(nextEnd.getTime()) || nextEnd <= nextStart) {
+          return NextResponse.json(
+            { error: 'بازه زمانی جدید معتبر نیست.' },
+            { status: 400 },
+          )
+        }
+
+        const conflict = await prisma.booking.findFirst({
+          where: {
+            id: { not: params.id },
+            ...(existing.staffMemberId
+              ? { staffMemberId: existing.staffMemberId }
+              : { eventTypeId: existing.eventTypeId }),
+            status: { notIn: ['cancelled', 'rejected'] },
+            startTime: { lt: nextEnd },
+            endTime: { gt: nextStart },
+          },
+          select: { id: true },
+        })
+        if (conflict) {
+          return NextResponse.json(
+            { error: 'این زمان قبلاً رزرو شده است. لطفاً زمان دیگری انتخاب کنید.' },
+            { status: 409 },
+          )
+        }
+
+        const nextJalali = formatJalali(toJalaliDisplay(nextStart))
+        const updatedRow = await prisma.booking.update({
+          where: { id: params.id },
+          data: {
+            startTime: nextStart,
+            endTime: nextEnd,
+            jalaliDateFa: nextJalali,
+            status: 'confirmed',
+          },
+        })
+
+        const phone = normalizeDigits(existing.attendeePhone)
+          .replace(/^0/, '+98 ')
+          .replace(/\s/g, '')
+
+        sendBookingReschedule({
+          phone,
+          eventTitle: existing.eventType?.titleFa || existing.eventType?.title || 'رویداد',
+          oldJalaliDate:
+            existing.jalaliDateFa || formatJalali(toJalaliDisplay(existing.startTime)),
+          oldStartTime: timeLabel(existing.startTime),
+          newJalaliDate: nextJalali,
+          newStartTime: timeLabel(nextStart),
+          attendeeName: existing.attendeeName,
+        }).catch((err) => console.error('Reschedule SMS failed:', err))
+
+        return NextResponse.json({
+          success: true,
+          message: 'زمان رزرو تغییر کرد.',
+          booking: {
+            id: updatedRow.id,
+            startTime: updatedRow.startTime.toISOString(),
+            endTime: updatedRow.endTime.toISOString(),
+            jalaliDate: nextJalali,
+            timeLabel: timeLabel(nextStart),
+            status: updatedRow.status,
+          },
+        })
+      }
+
+      const existing = getBookingByIdAnyHost(params.id)
+      if (
+        !existing ||
+        !(await canManageBooking({
+          bookingHostId: existing.hostId,
+          bookingBusinessId: existing.businessId ?? null,
+          sessionUserId: session.id,
+        }))
+      ) {
+        return NextResponse.json({ error: 'نوبت یافت نشد.' }, { status: 404 })
+      }
+
+      const durationMs = existing.endTime.getTime() - existing.startTime.getTime() || 30 * 60000
+      const nextEnd = endTime
+        ? new Date(endTime)
+        : new Date(nextStart.getTime() + durationMs)
+
+      if (isNaN(nextEnd.getTime()) || nextEnd <= nextStart) {
+        return NextResponse.json(
+          { error: 'بازه زمانی جدید معتبر نیست.' },
+          { status: 400 },
+        )
+      }
+
+      if (
+        hasOverlap(
+          existing.hostId,
+          existing.eventTypeId,
+          nextStart,
+          nextEnd,
+          params.id,
+          existing.staffMemberId,
+        )
+      ) {
+        return NextResponse.json(
+          { error: 'این زمان قبلاً رزرو شده است. لطفاً زمان دیگری انتخاب کنید.' },
+          { status: 409 },
+        )
+      }
+
+      const nextJalali = formatJalali(toJalaliDisplay(nextStart))
+      const updated = updateBooking(
+        params.id,
+        existing.hostId,
+        {
+          startTime: nextStart,
+          endTime: nextEnd,
+          jalaliDateFa: nextJalali,
+          status: 'confirmed',
+        },
+        true,
+      )
+
+      const phone = normalizeDigits(existing.attendeePhone)
+        .replace(/^0/, '+98 ')
+        .replace(/\s/g, '')
+
+      sendBookingReschedule({
+        phone,
+        eventTitle: existing.eventTitle,
+        oldJalaliDate: existing.jalaliDateFa,
+        oldStartTime: timeLabel(existing.startTime),
+        newJalaliDate: nextJalali,
+        newStartTime: timeLabel(nextStart),
+        attendeeName: existing.attendeeName,
+      }).catch((err) => console.error('Reschedule SMS failed:', err))
+
+      return NextResponse.json({
+        success: true,
+        message: 'زمان رزرو تغییر کرد.',
+        booking: {
+          id: updated?.id ?? params.id,
+          startTime: nextStart.toISOString(),
+          endTime: nextEnd.toISOString(),
+          jalaliDate: nextJalali,
+          timeLabel: timeLabel(nextStart),
+          status: 'confirmed',
+        },
+      })
+    }
+
+    // Case 2: Approve / Reject / Cancel
+    const targetStatus =
+      action === 'approve'
+        ? 'confirmed'
+        : action === 'reject'
+          ? 'rejected'
+          : status || (action === 'cancel' ? 'cancelled' : null)
+
+    if (!targetStatus) {
       return NextResponse.json(
         { error: 'وضعیت درخواستی پشتیبانی نمی‌شود.' },
         { status: 400 },
       )
     }
 
-    if (hasDatabase()) {
-      const existing = await prisma.booking.findFirst({
-        where: { id: params.id, userId: session.id },
-        select: { id: true },
+    if (dbReady) {
+      const existing = await prisma.booking.findUnique({
+        where: { id: params.id },
+        include: { eventType: { select: { title: true, titleFa: true } } },
       })
-      if (!existing) {
+      if (
+        !existing ||
+        !(await canManageBooking({
+          bookingHostId: existing.userId,
+          bookingBusinessId: existing.businessId,
+          sessionUserId: session.id,
+        }))
+      ) {
         return NextResponse.json({ error: 'نوبت یافت نشد.' }, { status: 404 })
       }
+
       await prisma.booking.update({
         where: { id: params.id },
-        data: { status },
+        data: {
+          status: targetStatus,
+          ...(rejectionReason ? { rejectionReason } : {}),
+        },
+      })
+
+      if (
+        (targetStatus === 'cancelled' || targetStatus === 'rejected') &&
+        existing.status !== 'cancelled' &&
+        existing.status !== 'rejected' &&
+        existing.customerMembershipId
+      ) {
+        await refundMembershipCredit(existing.customerMembershipId)
+      }
+
+      const phone = normalizeDigits(existing.attendeePhone)
+        .replace(/^0/, '+98 ')
+        .replace(/\s/g, '')
+
+      const eventTitle = existing.eventType?.titleFa || existing.eventType?.title || 'رویداد'
+      const jDate = existing.jalaliDateFa || formatJalali(toJalaliDisplay(existing.startTime))
+      if (targetStatus === 'confirmed') {
+        sendBookingConfirmation({
+          phone,
+          eventTitle,
+          jalaliDate: jDate,
+          startTime: timeLabel(existing.startTime),
+          attendeeName: existing.attendeeName,
+        }).catch(() => {})
+      } else {
+        sendBookingCancellation({
+          phone,
+          eventTitle,
+          jalaliDate: jDate,
+          startTime: timeLabel(existing.startTime),
+          attendeeName: existing.attendeeName,
+        }).catch(() => {})
+      }
+
+      return NextResponse.json({
+        success: true,
+        status: targetStatus,
+        rejectionReason: rejectionReason ?? null,
       })
     }
 
-    const updated = updateBooking(params.id, session.id, { status })
-
-    if (!updated && !hasDatabase()) {
+    const memExisting = getBookingByIdAnyHost(params.id)
+    if (
+      !memExisting ||
+      !(await canManageBooking({
+        bookingHostId: memExisting.hostId,
+        bookingBusinessId: memExisting.businessId ?? null,
+        sessionUserId: session.id,
+      }))
+    ) {
       return NextResponse.json({ error: 'نوبت یافت نشد.' }, { status: 404 })
     }
 
-    return NextResponse.json({ success: true, status })
+    updateBooking(
+      params.id,
+      memExisting.hostId,
+      {
+        status: targetStatus,
+        ...(rejectionReason !== undefined ? { rejectionReason } : {}),
+      },
+      true,
+    )
+
+    if (
+      (targetStatus === 'cancelled' || targetStatus === 'rejected') &&
+      memExisting.status !== 'cancelled' &&
+      memExisting.status !== 'rejected' &&
+      memExisting.customerMembershipId
+    ) {
+      await refundMembershipCredit(memExisting.customerMembershipId)
+    }
+
+    const phone = normalizeDigits(memExisting.attendeePhone)
+      .replace(/^0/, '+98 ')
+      .replace(/\s/g, '')
+
+    if (targetStatus === 'confirmed') {
+      sendBookingConfirmation({
+        phone,
+        eventTitle: memExisting.eventTitle,
+        jalaliDate: memExisting.jalaliDateFa,
+        startTime: timeLabel(memExisting.startTime),
+        attendeeName: memExisting.attendeeName,
+      }).catch(() => {})
+    } else {
+      sendBookingCancellation({
+        phone,
+        eventTitle: memExisting.eventTitle,
+        jalaliDate: memExisting.jalaliDateFa,
+        startTime: timeLabel(memExisting.startTime),
+        attendeeName: memExisting.attendeeName,
+      }).catch(() => {})
+    }
+
+    return NextResponse.json({
+      success: true,
+      status: targetStatus,
+      rejectionReason: rejectionReason ?? null,
+    })
   } catch (err) {
-    console.error('cancel-booking error:', err)
+    console.error('patch-booking error:', err)
     return NextResponse.json(
-      { error: 'خطا در لغو نوبت.' },
+      { error: 'خطا در بروزرسانی نوبت.' },
       { status: 500 },
     )
   }

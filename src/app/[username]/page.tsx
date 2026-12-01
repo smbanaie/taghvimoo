@@ -1,51 +1,359 @@
 // src/app/[username]/page.tsx
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import Image from 'next/image'
+import { Calendar, Check, ChevronLeft, Clock, MapPin, ShieldAlert, User } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { JalaliDatePicker } from '@/components/ui/jalali-date-picker'
-import { formatJalali, toJalaliDisplay, jalaliMonthName } from '@/lib/jalali/adapter'
+import {
+  formatIsoDateLocal,
+  formatJalali,
+  jalaliMonthName,
+  toJalaliDisplay,
+  toPersianDigits,
+} from '@/lib/jalali/adapter'
+import type { IntakeFieldRecord } from '@/lib/tenants/types'
 
-const HOST = {
-  name: 'دکتر احمد احمدی',
-  title: 'متخصص مشاوره',
-  bio: 'متخصص مشاوره با بیش از ۱۰ سال تجربه در برنامه‌ریزی شخصی و مشاوره سازمانی.',
+interface PublicService {
+  id: string
+  title: string
+  titleFa: string
+  description?: string
+  durationMinutes: number
+  capacity?: number
+  priceToman?: number
+  priceLabel?: string
+  requiresApproval?: boolean
+  allowCash?: boolean
+  allowOnline?: boolean
+  branchId?: string | null
+  staffMemberIds?: string[]
+  intakeFields?: IntakeFieldRecord[]
 }
 
-const EVENT_TYPES = [
-  { id: 'consultation', titleFa: 'مشاوره اولیه', duration: 30, price: '۰ تومان' },
-  { id: 'followup', titleFa: 'جلسه پیگیری', duration: 15, price: '۰ تومان' },
-]
+interface PublicMembershipPlan {
+  id: string
+  businessId: string
+  nameFa: string
+  billingCycle: 'MONTHLY' | 'QUARTERLY' | 'SESSION_PACK'
+  durationDays: number
+  sessionCredits: number | null
+  priceToman: number
+}
+
+interface ActiveCustomerPass {
+  id: string
+  planNameFa: string
+  remainingCredits: number | null
+}
+
+interface PublicBranch {
+  id: string
+  name: string
+  city: string
+  neighborhood: string
+  address: string
+  phone: string
+}
+
+interface PublicStaff {
+  id: string
+  displayName: string
+  specialtyTitle: string
+  bio: string
+  branchId: string | null
+}
+
+interface ComputedSlot {
+  startTime: string
+  endTime: string
+  label: string
+  availableStaffIds?: string[]
+  remainingCapacity?: number
+}
 
 const STEP_LABELS = ['انتخاب خدمت', 'تاریخ و زمان', 'اطلاعات شما']
+
+function formatTehranTime(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Tehran',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(new Date(iso))
+  } catch {
+    return ''
+  }
+}
 
 export default function PublicBookingPage({
   params,
 }: Readonly<{ params: { username: string } }>) {
+  const username = params?.username || 'demo'
+  const [host, setHost] = useState({
+    id: 'demo-host',
+    businessId: null as string | null,
+    name: 'در حال بارگذاری...',
+    title: 'صفحهٔ رزرو اختصاصی',
+    bio: '',
+    headerImageUrl: null as string | null,
+    gradientClass: 'from-slate-900 via-blue-950 to-indigo-950',
+  })
+  const [branches, setBranches] = useState<PublicBranch[]>([])
+  const [staffList, setStaffList] = useState<PublicStaff[]>([])
+  const [eventTypes, setEventTypes] = useState<PublicService[]>([])
+  const [membershipPlans, setMembershipPlans] = useState<PublicMembershipPlan[]>([])
+  const [activePasses, setActivePasses] = useState<ActiveCustomerPass[]>([])
+  const [buyingPlan, setBuyingPlan] = useState<PublicMembershipPlan | null>(null)
+  const [planBuyerPhone, setPlanBuyerPhone] = useState('')
+  const [planPaymentMethod, setPlanPaymentMethod] = useState<'ONLINE' | 'CASH'>('ONLINE')
+  const [planNotice, setPlanNotice] = useState<string | null>(null)
+
+  const [pageError, setPageError] = useState<string | null>(null)
+
   const [step, setStep] = useState<'event' | 'date' | 'attendee' | 'confirm'>('event')
+  const [selectedBranchId, setSelectedBranchId] = useState<string>('')
   const [selectedEvent, setSelectedEvent] = useState<string | null>(null)
+  const [selectedStaffId, setSelectedStaffId] = useState<string>('any')
   const [selectedDate, setSelectedDate] = useState<Date | null>(null)
+  const [slots, setSlots] = useState<ComputedSlot[]>([])
+  const [slotsLoading, setSlotsLoading] = useState(false)
+  const [selectedSlot, setSelectedSlot] = useState<ComputedSlot | null>(null)
+
   const [attendeeName, setAttendeeName] = useState('')
   const [attendeePhone, setAttendeePhone] = useState('')
+  const [intakeAnswers, setIntakeAnswers] = useState<Record<string, string | boolean>>({})
+
+  const [paymentMethod, setPaymentMethod] = useState<'ONLINE' | 'CASH' | 'MEMBERSHIP'>('ONLINE')
+  const [selectedMembershipId, setSelectedMembershipId] = useState('')
+  const [couponCode, setCouponCode] = useState('')
+  const [appliedCoupon, setAppliedCoupon] = useState<{
+    code: string
+    discountAmountToman: number
+    netAmountToman: number
+  } | null>(null)
+  const [couponMessage, setCouponMessage] = useState<string | null>(null)
+
   const [booking, setBooking] = useState<{
     id: string
     eventTypeId: string
+    staffName?: string | null
     attendeeName: string
     attendeePhone: string
     startTime: string
     endTime: string
     status: string
+    paymentMethod?: string
+    paymentStatus?: string
+    netAmountToman?: number
+    timeLabel?: string
   } | null>(null)
+  const [pendingPaymentUrl, setPendingPaymentUrl] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  // Customer reschedule request state on confirm view
+  const [showRescheduleBox, setShowRescheduleBox] = useState(false)
+  const [rescheduleDate, setRescheduleDate] = useState<Date | null>(null)
+  const [rescheduleTime, setRescheduleTime] = useState('11:00')
+  const [rescheduleReason, setRescheduleReason] = useState('')
+  const [rescheduleNotice, setRescheduleNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    let active = true
+    fetch(`/api/v1/public/hosts/${encodeURIComponent(username)}`)
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}))
+        if (!active) return
+        if (!res.ok) {
+          setPageError(data.error || 'صفحهٔ کسب‌وکار یافت نشد.')
+          return
+        }
+        if (data.host) {
+          setHost({
+            id: data.host.id,
+            businessId: data.host.businessId ?? null,
+            name: data.host.name,
+            title: data.host.title,
+            bio: data.host.bio,
+            headerImageUrl: data.host.headerImageUrl ?? null,
+            gradientClass:
+              data.host.gradientClass || 'from-slate-900 via-blue-950 to-indigo-950',
+          })
+        }
+        const loadedBranches: PublicBranch[] = Array.isArray(data.branches)
+          ? data.branches
+          : []
+        setBranches(loadedBranches)
+        if (loadedBranches.length > 0) {
+          setSelectedBranchId(loadedBranches[0].id)
+        }
+        setStaffList(Array.isArray(data.staff) ? data.staff : [])
+        if (Array.isArray(data.services)) {
+          setEventTypes(data.services)
+        }
+        setMembershipPlans(Array.isArray(data.membershipPlans) ? data.membershipPlans : [])
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [username])
+
+  useEffect(() => {
+    if (!host.businessId) return
+    const cleanPhone = attendeePhone.trim()
+    const sp = new URLSearchParams({ businessId: host.businessId })
+    if (cleanPhone.length >= 10) sp.set('phone', cleanPhone)
+    fetch(`/api/v1/memberships/my?${sp.toString()}`, { credentials: 'include' })
+      .then((r) => r.json())
+      .then((data) => {
+        const list: ActiveCustomerPass[] = Array.isArray(data.memberships)
+          ? data.memberships
+          : []
+        setActivePasses(list)
+        if (list.length > 0 && !selectedMembershipId) {
+          setSelectedMembershipId(list[0].id)
+        }
+      })
+      .catch(() => {})
+  }, [host.businessId, attendeePhone, selectedMembershipId])
+
+  const event = useMemo(
+    () => eventTypes.find((e) => e.id === selectedEvent),
+    [eventTypes, selectedEvent],
+  )
+
+  const eligibleStaff = useMemo(() => {
+    if (!event) return staffList
+    let list = staffList
+    if (selectedBranchId) {
+      list = list.filter((s) => !s.branchId || s.branchId === selectedBranchId)
+    }
+    if (event.staffMemberIds && event.staffMemberIds.length > 0) {
+      list = list.filter((s) => event.staffMemberIds!.includes(s.id))
+    }
+    return list
+  }, [event, staffList, selectedBranchId])
+
+  useEffect(() => {
+    if (!selectedEvent || !selectedDate) {
+      setSlots([])
+      return
+    }
+
+    let active = true
+    setSlotsLoading(true)
+    setSelectedSlot(null)
+    setError(null)
+
+    const dateIso = formatIsoDateLocal(selectedDate)
+    const sp = new URLSearchParams({
+      eventTypeId: selectedEvent,
+      date: dateIso,
+      hostId: host.id,
+    })
+    if (selectedBranchId) sp.set('branchId', selectedBranchId)
+    if (selectedStaffId) sp.set('staffMemberId', selectedStaffId)
+
+    fetch(`/api/v1/public/slots?${sp.toString()}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active) return
+        setSlots(Array.isArray(data.slots) ? data.slots : [])
+      })
+      .catch(() => {
+        if (active) setSlots([])
+      })
+      .finally(() => {
+        if (active) setSlotsLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [selectedEvent, selectedDate, host.id, selectedBranchId, selectedStaffId])
+
   const handleSelectEvent = (id: string) => {
+    const picked = eventTypes.find((e) => e.id === id)
     setSelectedEvent(id)
+    setSelectedStaffId('any')
+    setSelectedDate(null)
+    setSelectedSlot(null)
+    setSlots([])
+    setIntakeAnswers({})
+    setCouponCode('')
+    setAppliedCoupon(null)
+    setCouponMessage(null)
+    setPendingPaymentUrl(null)
+    setPaymentMethod(picked?.allowCash === false ? 'ONLINE' : 'CASH')
+    setError(null)
     setStep('date')
   }
 
+  const handleApplyCoupon = async () => {
+    if (!host.businessId || !event || !couponCode.trim()) return
+    setCouponMessage(null)
+    const res = await fetch('/api/v1/coupons/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        businessId: host.businessId,
+        code: couponCode.trim(),
+        grossAmountToman: event.priceToman ?? 0,
+        customerPhone: attendeePhone || undefined,
+      }),
+    })
+    const data = await res.json()
+    if (!res.ok || !data.valid) {
+      setAppliedCoupon(null)
+      setCouponMessage(data.error || 'کد تخفیف معتبر نیست.')
+      return
+    }
+    setAppliedCoupon({
+      code: data.coupon.code,
+      discountAmountToman: data.breakdown.discountAmountToman,
+      netAmountToman: data.breakdown.netAmountToman,
+    })
+    setCouponMessage('کد تخفیف با موفقیت اعمال شد.')
+  }
+
+  const handlePurchaseMembership = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!buyingPlan || !host.businessId) return
+    setPlanNotice(null)
+    setError(null)
+    const res = await fetch('/api/v1/memberships/my', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({
+        businessId: host.businessId,
+        planId: buyingPlan.id,
+        paymentMethod: planPaymentMethod,
+        customerPhone: planBuyerPhone || attendeePhone || undefined,
+      }),
+    })
+    const data = await res.json()
+    if (!res.ok) {
+      setError(data.error || 'خطا در خرید اشتراک.')
+      return
+    }
+    if (data.paymentUrl) {
+      window.location.assign(data.paymentUrl)
+      return
+    }
+    setBuyingPlan(null)
+    setPlanNotice('اشتراک باشگاه با موفقیت فعال شد و اکنون می‌توانید با اعتبار آن نوبت بگیرید.')
+    if (planBuyerPhone && !attendeePhone) {
+      setAttendeePhone(planBuyerPhone)
+    }
+  }
+
   const handleContinue = () => {
-    if (!selectedDate) return
+    if (!selectedDate || !selectedSlot) return
     setStep('attendee')
   }
 
@@ -54,25 +362,39 @@ export default function PublicBookingPage({
     setLoading(true)
     setError(null)
 
-    if (!selectedEvent || !selectedDate || !attendeeName || !attendeePhone) {
+    if (!selectedEvent || !selectedSlot || !attendeeName || !attendeePhone) {
       setLoading(false)
       setError('لطفاً تمام فیلدها را پر کنید.')
       return
     }
 
-    const start = new Date(selectedDate)
-    const end = new Date(start.getTime() + 30 * 60000)
+    const isPaidService = (event?.priceToman ?? 0) > 0
+    const finalMethod =
+      paymentMethod === 'MEMBERSHIP'
+        ? 'MEMBERSHIP'
+        : isPaidService
+          ? paymentMethod
+          : 'FREE'
 
     try {
       const res = await fetch('/api/bookings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
           eventTypeId: selectedEvent,
+          branchId: selectedBranchId || null,
+          staffMemberId: selectedStaffId || 'any',
           attendeeName,
           attendeePhone,
-          startTime: start.toISOString(),
-          endTime: end.toISOString(),
+          startTime: selectedSlot.startTime,
+          endTime: selectedSlot.endTime,
+          intakeAnswers,
+          paymentMethod: finalMethod,
+          ...(appliedCoupon?.code ? { couponCode: appliedCoupon.code } : {}),
+          ...(finalMethod === 'MEMBERSHIP' && selectedMembershipId
+            ? { customerMembershipId: selectedMembershipId }
+            : {}),
         }),
       })
 
@@ -84,6 +406,12 @@ export default function PublicBookingPage({
         return
       }
 
+      if (data.paymentUrl && data.booking?.status !== 'PENDING_APPROVAL') {
+        window.location.assign(data.paymentUrl)
+        return
+      }
+
+      setPendingPaymentUrl(data.paymentUrl ?? null)
       setBooking(data.booking)
       setStep('confirm')
     } catch {
@@ -93,22 +421,81 @@ export default function PublicBookingPage({
     }
   }
 
+  const handleSubmitRescheduleRequest = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!booking || !rescheduleDate) return
+    setRescheduleNotice(null)
+
+    const [h, m] = rescheduleTime.split(':').map((n) => parseInt(n, 10))
+    const utcMs =
+      Date.UTC(
+        rescheduleDate.getFullYear(),
+        rescheduleDate.getMonth(),
+        rescheduleDate.getDate(),
+        h || 0,
+        m || 0,
+        0,
+        0,
+      ) -
+      (3 * 60 + 30) * 60 * 1000
+
+    const res = await fetch('/api/v1/reschedule-requests', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        bookingId: booking.id,
+        attendeePhone: booking.attendeePhone,
+        proposedStartTime: new Date(utcMs).toISOString(),
+        reason: rescheduleReason,
+      }),
+    })
+    const data = await res.json()
+    if (!res.ok) {
+      setRescheduleNotice(data.error || 'خطا در ثبت درخواست.')
+      return
+    }
+    setRescheduleNotice('درخواست تغییر زمان شما به مدیر کسب‌وکار ارسال شد.')
+    setShowRescheduleBox(false)
+  }
+
   const handleNewBooking = () => {
     setStep('event')
     setSelectedEvent(null)
     setSelectedDate(null)
+    setSelectedSlot(null)
+    setSlots([])
     setAttendeeName('')
     setAttendeePhone('')
+    setIntakeAnswers({})
     setBooking(null)
     setError(null)
+    setShowRescheduleBox(false)
+    setRescheduleNotice(null)
   }
 
-  const event = EVENT_TYPES.find((e) => e.id === selectedEvent)
   const jalali = selectedDate ? toJalaliDisplay(selectedDate) : null
   const jalaliDisplay = jalali
     ? `${jalaliMonthName(jalali.jm)} ${formatJalali(jalali)}`
     : null
   const activeStep = step === 'event' ? 0 : step === 'date' ? 1 : 2
+  const activeBranch = branches.find((b) => b.id === selectedBranchId)
+
+  if (pageError) {
+    return (
+      <div className="min-h-screen bg-[#FAFAF8] p-8 text-center text-slate-900">
+        <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-8">
+          <ShieldAlert className="mx-auto h-10 w-10 text-amber-600" aria-hidden />
+          <h1 className="mt-4 text-lg font-bold">{pageError}</h1>
+          <a
+            href="/"
+            className="mt-5 inline-flex h-10 items-center rounded-xl bg-primary px-5 text-xs font-semibold text-white"
+          >
+            بازگشت به صفحهٔ اصلی
+          </a>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="min-h-screen bg-[#FAFAF8] text-slate-900" data-testid="public-booking-page">
@@ -122,34 +509,69 @@ export default function PublicBookingPage({
               time-table<span className="text-primary">.ir</span>
             </span>
           </a>
-          <span className="pill">@{params.username}</span>
+          <span className="text-xs font-medium text-slate-500" dir="ltr">
+            @{username}
+          </span>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 sm:py-12">
+      <main className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 sm:py-10">
+        {/* Custom or Preset Hero Header Banner */}
+        <div
+          data-testid="business-header-banner"
+          className={`relative mb-6 overflow-hidden rounded-3xl bg-gradient-to-br ${host.gradientClass} text-white`}
+        >
+          {host.headerImageUrl && (
+            <div className="relative h-44 w-full sm:h-56">
+              <Image
+                src={host.headerImageUrl}
+                alt={host.name}
+                fill
+                priority
+                sizes="(max-width: 1024px) 100vw, 1024px"
+                referrerPolicy="no-referrer"
+                className="object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/35 to-transparent" />
+            </div>
+          )}
+          <div className={host.headerImageUrl ? 'p-6 sm:p-8 -mt-20 relative z-10' : 'p-6 sm:p-8'}>
+            <p className="text-xs font-medium text-white/80">{host.title}</p>
+            <h1 className="mt-1 text-2xl font-bold sm:text-3xl">{host.name}</h1>
+            {host.bio && (
+              <p className="mt-2 max-w-2xl text-sm leading-6 text-white/85">{host.bio}</p>
+            )}
+          </div>
+        </div>
+
         <div className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_32px_64px_-40px_rgba(15,23,42,0.35)] lg:grid lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
           <aside className="border-b border-slate-100 bg-slate-50/70 p-6 sm:p-8 lg:border-b-0 lg:border-l">
-            <div className="grid h-14 w-14 place-items-center rounded-full bg-primary/10 text-lg font-bold text-primary">
-              ا
-            </div>
-            <h1 className="mt-4 text-lg font-bold text-slate-900">{HOST.name}</h1>
-            <p className="text-xs text-slate-500">{HOST.title}</p>
-            <p className="mt-3 text-sm leading-7 text-slate-600">{HOST.bio}</p>
+            {activeBranch && (
+              <div className="mb-5 rounded-2xl border border-slate-200/80 bg-white p-3.5 text-xs">
+                <p className="flex items-center gap-1.5 font-bold text-slate-800">
+                  <MapPin className="h-3.5 w-3.5 text-primary" aria-hidden />
+                  {activeBranch.name} ({activeBranch.city})
+                </p>
+                {activeBranch.address && (
+                  <p className="mt-1 leading-5 text-slate-500">{activeBranch.address}</p>
+                )}
+              </div>
+            )}
 
-            <div className="mt-6 space-y-1.5 border-t border-slate-200/70 pt-5 text-sm">
+            <div className="space-y-1.5 text-sm">
               <p className="flex items-center gap-2 font-medium text-slate-800">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" className="h-4 w-4 text-slate-400" aria-hidden>
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="M12 7v5l3 2" />
-                </svg>
-                {event ? `${event.duration} دقیقه · ${event.titleFa}` : 'انتخاب خدمت'}
+                <Clock className="h-4 w-4 text-slate-400" aria-hidden />
+                {event
+                  ? `${toPersianDigits(String(event.durationMinutes))} دقیقه · ${event.titleFa}`
+                  : 'انتخاب خدمت'}
               </p>
               <p className="flex items-center gap-2 text-slate-500">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" className="h-4 w-4 text-slate-400" aria-hidden>
-                  <rect x="3" y="5" width="18" height="16" rx="3" />
-                  <path d="M8 3v4M16 3v4M3 10h18" />
-                </svg>
-                {jalaliDisplay ?? 'تاریخ هنوز انتخاب نشده'}
+                <Calendar className="h-4 w-4 text-slate-400" aria-hidden />
+                {jalaliDisplay
+                  ? selectedSlot
+                    ? `${jalaliDisplay} · ساعت ${toPersianDigits(selectedSlot.label)}`
+                    : jalaliDisplay
+                  : 'تاریخ هنوز انتخاب نشده'}
               </p>
             </div>
 
@@ -167,7 +589,11 @@ export default function PublicBookingPage({
                   >
                     {index < activeStep ? '✓' : index + 1}
                   </span>
-                  <span className={index === activeStep ? 'font-semibold text-slate-900' : 'text-slate-500'}>
+                  <span
+                    className={
+                      index === activeStep ? 'font-semibold text-slate-900' : 'text-slate-500'
+                    }
+                  >
                     {label}
                   </span>
                 </li>
@@ -177,29 +603,42 @@ export default function PublicBookingPage({
 
           <section className="p-6 sm:p-8">
             {step === 'confirm' && booking ? (
-              <div className="text-center">
+              <div className="text-center" data-testid="confirmation">
                 <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-emerald-50 text-emerald-600">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="h-6 w-6" aria-hidden>
-                    <path d="m5 12 4.5 4.5L19 7" />
-                  </svg>
+                  <Check className="h-6 w-6" aria-hidden />
                 </span>
-                <h1 className="mt-4 text-2xl font-bold text-slate-900" data-testid="confirm-title">
-                  رزرو با موفقیت انجام شد ✅
-                </h1>
+                <h2 className="mt-4 text-2xl font-bold text-slate-900" data-testid="confirm-title">
+                  {booking.status === 'PENDING_APPROVAL'
+                    ? 'درخواست رزرو ثبت شد (در انتظار تایید)'
+                    : 'رزرو با موفقیت انجام شد'}
+                </h2>
 
-                <div className="mt-5 space-y-2.5 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-5 text-right text-sm">
+                <div
+                  className="mt-5 space-y-2.5 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-5 text-right text-sm"
+                  data-testid="booking-summary"
+                >
                   <p className="flex justify-between gap-4">
                     <span className="text-slate-500">رویداد</span>
                     <span className="font-medium text-slate-900">{event?.titleFa}</span>
                   </p>
+                  {booking.staffName && (
+                    <p className="flex justify-between gap-4">
+                      <span className="text-slate-500">متخصص</span>
+                      <span className="font-medium text-slate-900">{booking.staffName}</span>
+                    </p>
+                  )}
                   <p className="flex justify-between gap-4">
                     <span className="text-slate-500">تاریخ</span>
                     <span className="font-medium text-slate-900">{jalaliDisplay}</span>
                   </p>
                   <p className="flex justify-between gap-4">
                     <span className="text-slate-500">زمان</span>
-                    <span className="font-medium text-slate-900">
-                      {new Date(booking.startTime).toTimeString().slice(0, 5)}
+                    <span className="font-medium text-slate-900 tabular-nums">
+                      {toPersianDigits(
+                        booking.timeLabel ||
+                          selectedSlot?.label ||
+                          formatTehranTime(booking.startTime),
+                      )}
                     </span>
                   </p>
                   <p className="flex justify-between gap-4">
@@ -210,18 +649,94 @@ export default function PublicBookingPage({
                     <span className="text-slate-500">تلفن</span>
                     <span className="font-medium text-slate-900">{booking.attendeePhone}</span>
                   </p>
+                  <p className="flex justify-between gap-4">
+                    <span className="text-slate-500">وضعیت</span>
+                    <span
+                      className={`font-semibold ${
+                        booking.status === 'PENDING_APPROVAL'
+                          ? 'text-amber-700'
+                          : 'text-emerald-700'
+                      }`}
+                    >
+                      {booking.status === 'PENDING_APPROVAL'
+                        ? 'در انتظار تایید کسب‌وکار'
+                        : 'تایید شده'}
+                    </span>
+                  </p>
                 </div>
 
-                <p className="mt-4 text-xs text-slate-500">
-                  پیامک تأیید به شماره شما ارسال شد.
-                </p>
-                <Button onClick={handleNewBooking} className="mt-5 w-full" variant="outline">
-                  رزرو جدید
-                </Button>
+                {rescheduleNotice && (
+                  <p className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
+                    {rescheduleNotice}
+                  </p>
+                )}
+
+                {showRescheduleBox && (
+                  <form
+                    onSubmit={handleSubmitRescheduleRequest}
+                    className="mt-4 space-y-3 rounded-2xl border border-slate-200 bg-white p-4 text-right"
+                  >
+                    <p className="text-xs font-bold text-slate-800">
+                      درخواست تغییر زمان نوبت
+                    </p>
+                    <JalaliDatePicker value={rescheduleDate} onChange={setRescheduleDate} />
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <input
+                        type="time"
+                        value={rescheduleTime}
+                        onChange={(e) => setRescheduleTime(e.target.value)}
+                        className="field text-xs"
+                        required
+                      />
+                      <input
+                        type="text"
+                        value={rescheduleReason}
+                        onChange={(e) => setRescheduleReason(e.target.value)}
+                        placeholder="توضیح یا علت جابه‌جایی"
+                        className="field text-xs"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setShowRescheduleBox(false)}
+                      >
+                        بستن
+                      </Button>
+                      <Button type="submit" size="sm" disabled={!rescheduleDate}>
+                        ارسال درخواست تغییر زمان
+                      </Button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="mt-5 flex flex-wrap gap-3">
+                  {pendingPaymentUrl && (
+                    <a
+                      href={pendingPaymentUrl}
+                      data-testid="proceed-online-payment-btn"
+                      className="inline-flex h-10 flex-1 items-center justify-center rounded-xl bg-primary px-4 text-xs font-semibold text-white transition hover:bg-primary/90"
+                    >
+                      پرداخت آنلاین رزرو
+                    </a>
+                  )}
+                  <Button onClick={handleNewBooking} className="flex-1" variant="outline">
+                    رزرو جدید
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setShowRescheduleBox((v) => !v)}
+                  >
+                    درخواست تغییر زمان
+                  </Button>
+                </div>
               </div>
             ) : (
               <>
-                <h1 className="text-2xl font-bold text-slate-900">رزرو نوبت</h1>
+                <h2 className="text-2xl font-bold text-slate-900">رزرو نوبت</h2>
 
                 {error && (
                   <div
@@ -233,67 +748,278 @@ export default function PublicBookingPage({
                 )}
 
                 {step === 'event' && (
-                  <div className="mt-6" data-testid="event-selection">
-                    <h2 className="text-lg font-semibold text-slate-900" data-testid="event-section-title">
-                      انتخاب خدمت
-                    </h2>
-                    <p className="mt-1 text-sm text-slate-500">
-                      یکی از خدمت‌های زیر را برای رزرو انتخاب کنید.
-                    </p>
-
-                    <div className="mt-5 space-y-3" data-testid="event-list">
-                      {EVENT_TYPES.map((ev) => (
-                        <button
-                          key={ev.id}
-                          type="button"
-                          onClick={() => handleSelectEvent(ev.id)}
-                          className="flex w-full items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 text-right transition hover:border-primary/40 hover:bg-slate-50/70 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/20"
-                          data-testid={`event-${ev.id}`}
+                  <div className="mt-6 space-y-5" data-testid="event-selection">
+                    {branches.length > 1 && (
+                      <div>
+                        <label className="field-label">انتخاب شعبه</label>
+                        <select
+                          value={selectedBranchId}
+                          onChange={(e) => setSelectedBranchId(e.target.value)}
+                          className="field"
+                          data-testid="branch-selector"
                         >
-                          <span className="flex w-full items-center justify-between gap-4">
-                            <span className="flex items-center gap-3">
-                              <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary/10 text-primary">
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" className="h-5 w-5" aria-hidden>
-                                  <rect x="3" y="5" width="18" height="16" rx="3" />
-                                  <path d="M8 3v4M16 3v4M3 10h18" />
-                                </svg>
-                              </span>
-                              <span>
-                                <span className="block text-sm font-semibold text-slate-900" data-testid="event-item-title">
-                                  {ev.titleFa}
+                          {branches.map((br) => (
+                            <option key={br.id} value={br.id}>
+                              {br.name} — {br.city}
+                              {br.neighborhood ? ` (${br.neighborhood})` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div>
+                      <h3
+                        className="text-lg font-semibold text-slate-900"
+                        data-testid="event-section-title"
+                      >
+                        انتخاب خدمت
+                      </h3>
+                      <p className="mt-1 text-sm text-slate-500">
+                        یکی از خدمت‌های زیر را برای رزرو انتخاب کنید.
+                      </p>
+
+                      <div className="mt-4 space-y-3" data-testid="event-list">
+                        {eventTypes.map((ev) => (
+                          <button
+                            key={ev.id}
+                            type="button"
+                            onClick={() => handleSelectEvent(ev.id)}
+                            className="flex w-full items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 text-right transition hover:border-primary/40 hover:bg-slate-50/70 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/20"
+                            data-testid={`event-${ev.id}`}
+                          >
+                            <span className="flex w-full items-center justify-between gap-4">
+                              <span className="flex items-center gap-3">
+                                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+                                  <Calendar className="h-5 w-5" aria-hidden />
                                 </span>
-                                <span className="mt-0.5 block text-xs font-normal text-slate-500">
-                                  {ev.duration} دقیقه · {ev.price}
+                                <span>
+                                  <span
+                                    className="block text-sm font-semibold text-slate-900"
+                                    data-testid="event-item-title"
+                                  >
+                                    {ev.titleFa}
+                                  </span>
+                                  <span className="mt-0.5 block text-xs font-normal text-slate-500 tabular-nums">
+                                    {toPersianDigits(String(ev.durationMinutes))} دقیقه ·{' '}
+                                    {ev.priceLabel ?? 'رایگان'}
+                                    {ev.requiresApproval ? ' · نیازمند تایید مدیر' : ''}
+                                  </span>
                                 </span>
                               </span>
+                              <ChevronLeft className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
                             </span>
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4 rotate-180 text-slate-400" aria-hidden>
-                              <path d="M9 6l6 6-6 6" />
-                            </svg>
-                          </span>
-                        </button>
-                      ))}
+                          </button>
+                        ))}
+                      </div>
                     </div>
+
+                    {membershipPlans.length > 0 && (
+                      <div
+                        className="border-t border-slate-100 pt-5"
+                        data-testid="membership-plans-section"
+                      >
+                        <h3 className="text-base font-bold text-slate-900">
+                          اشتراک‌های ماهانه و بسته‌های جلسه‌ای
+                        </h3>
+                        <p className="mt-1 text-xs text-slate-500">
+                          با خرید اشتراک باشگاه، در مراحل بعدی بدون پرداخت مجدد نوبت ثبت کنید.
+                        </p>
+                        {planNotice && (
+                          <p className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
+                            {planNotice}
+                          </p>
+                        )}
+                        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          {membershipPlans.map((plan) => (
+                            <div
+                              key={plan.id}
+                              className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4"
+                            >
+                              <p className="text-sm font-bold text-slate-900">{plan.nameFa}</p>
+                              <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                                {toPersianDigits(String(plan.durationDays))} روز اعتبار
+                                {plan.sessionCredits
+                                  ? ` · ${toPersianDigits(String(plan.sessionCredits))} جلسه`
+                                  : ' · نامحدود'}
+                              </p>
+                              <div className="mt-3 flex items-center justify-between gap-2">
+                                <span className="text-sm font-bold text-primary tabular-nums">
+                                  {toPersianDigits(
+                                    new Intl.NumberFormat('en-US').format(plan.priceToman),
+                                  )}{' '}
+                                  تومان
+                                </span>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => setBuyingPlan(plan)}
+                                  data-testid={`buy-membership-${plan.id}`}
+                                >
+                                  خرید اشتراک
+                                </Button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        {buyingPlan && (
+                          <form
+                            onSubmit={handlePurchaseMembership}
+                            className="mt-4 space-y-3 rounded-2xl border border-primary/30 bg-white p-4"
+                            data-testid="purchase-membership-form"
+                          >
+                            <p className="text-xs font-bold text-slate-900">
+                              تکمیل خرید: {buyingPlan.nameFa}
+                            </p>
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                              <input
+                                type="tel"
+                                required
+                                value={planBuyerPhone}
+                                onChange={(e) => setPlanBuyerPhone(e.target.value)}
+                                placeholder="شماره همراه (۰۹۱۲...)"
+                                className="field text-xs"
+                                data-testid="membership-buyer-phone"
+                              />
+                              <select
+                                value={planPaymentMethod}
+                                onChange={(e) =>
+                                  setPlanPaymentMethod(e.target.value as 'ONLINE' | 'CASH')
+                                }
+                                className="field text-xs"
+                              >
+                                <option value="ONLINE">پرداخت آنلاین (درگاه بانکی)</option>
+                                <option value="CASH">پرداخت نقدی در محل</option>
+                              </select>
+                            </div>
+                            <div className="flex justify-end gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setBuyingPlan(null)}
+                              >
+                                بستن
+                              </Button>
+                              <Button type="submit" size="sm" data-testid="confirm-buy-membership-btn">
+                                ثبت و ادامه پرداخت
+                              </Button>
+                            </div>
+                          </form>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
                 {step === 'date' && (
                   <div className="mt-6" data-testid="date-selection">
-                    <h2 className="text-lg font-semibold text-slate-900" data-testid="date-title">
-                      انتخاب تاریخ و زمان
-                    </h2>
-                    <p className="mt-1 text-sm text-slate-500">
-                      روز مورد نظر را از تقویم شمسی انتخاب کنید.
-                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-lg font-semibold text-slate-900" data-testid="date-title">
+                          انتخاب تاریخ و زمان
+                        </h3>
+                        <p className="mt-1 text-sm text-slate-500">
+                          متخصص و روز مورد نظر را از تقویم شمسی انتخاب کنید.
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setStep('event')}
+                      >
+                        بازگشت
+                      </Button>
+                    </div>
+
+                    {eligibleStaff.length > 0 && (
+                      <div className="mt-4">
+                        <label className="field-label flex items-center gap-1.5">
+                          <User className="h-3.5 w-3.5 text-primary" aria-hidden />
+                          انتخاب متخصص
+                        </label>
+                        <select
+                          value={selectedStaffId}
+                          onChange={(e) => setSelectedStaffId(e.target.value)}
+                          className="field"
+                          data-testid="staff-selector"
+                        >
+                          <option value="any">اولین متخصص آزاد (سریع‌ترین نوبت)</option>
+                          {eligibleStaff.map((st) => (
+                            <option key={st.id} value={st.id}>
+                              {st.displayName}
+                              {st.specialtyTitle ? ` — ${st.specialtyTitle}` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
                     <div className="mt-5">
                       <JalaliDatePicker
                         data-testid="booking-jalali-picker"
+                        value={selectedDate}
                         onChange={setSelectedDate}
                       />
                     </div>
+
+                    {selectedDate && (
+                      <div className="mt-5" data-testid="time-slots-section">
+                        <p className="mb-2.5 text-sm font-semibold text-slate-800">
+                          ساعت‌های آزاد (به وقت تهران)
+                        </p>
+                        {slotsLoading ? (
+                          <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-500">
+                            در حال بررسی زمان‌های خالی...
+                          </p>
+                        ) : slots.length === 0 ? (
+                          <p
+                            data-testid="no-slots-message"
+                            className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800"
+                          >
+                            در این تاریخ زمان خالی وجود ندارد. لطفاً روز دیگری را انتخاب کنید.
+                          </p>
+                        ) : (
+                          <div
+                            className="grid grid-cols-3 gap-2 sm:grid-cols-4"
+                            data-testid="slots-grid"
+                          >
+                            {slots.map((slot) => {
+                              const active = selectedSlot?.startTime === slot.startTime
+                              return (
+                                <button
+                                  key={slot.startTime}
+                                  type="button"
+                                  onClick={() => setSelectedSlot(slot)}
+                                  data-testid="slot-option"
+                                  aria-pressed={active}
+                                  className={`rounded-xl border px-3 py-2 text-xs font-semibold transition tabular-nums ${
+                                    active
+                                      ? 'border-primary bg-primary text-white shadow-sm'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:border-primary/40 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <span>{toPersianDigits(slot.label)}</span>
+                                  {(event?.capacity ?? 1) > 1 &&
+                                    slot.remainingCapacity !== undefined && (
+                                      <span className="mt-0.5 block text-[10px] opacity-80">
+                                        {toPersianDigits(String(slot.remainingCapacity))} جای خالی
+                                      </span>
+                                    )}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     <Button
                       onClick={handleContinue}
-                      disabled={!selectedDate}
+                      disabled={!selectedDate || !selectedSlot}
                       data-testid="continue-to-attendee"
                       className="mt-5 w-full"
                     >
@@ -304,12 +1030,34 @@ export default function PublicBookingPage({
 
                 {step === 'attendee' && (
                   <div className="mt-6" data-testid="attendee-selection">
-                    <h2 className="text-lg font-semibold text-slate-900" data-testid="attendee-title">
-                      اطلاعات مشترک
-                    </h2>
-                    <p className="mt-1 text-sm text-slate-500">
-                      نام و شماره همراه خود را وارد کنید تا نوبت به نام شما ثبت شود.
-                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h3
+                          className="text-lg font-semibold text-slate-900"
+                          data-testid="attendee-title"
+                        >
+                          اطلاعات مشترک
+                        </h3>
+                        <p className="mt-1 text-sm text-slate-500">
+                          اطلاعات خود و پرسش‌های تخصصی خدمت را تکمیل کنید.
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setStep('date')}
+                      >
+                        بازگشت
+                      </Button>
+                    </div>
+
+                    {event?.requiresApproval && (
+                      <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                        این خدمت نیاز به تایید مدیر کسب‌وکار دارد و پس از ثبت در صف تایید قرار
+                        می‌گیرد.
+                      </p>
+                    )}
 
                     <form onSubmit={handleConfirm} className="mt-5 space-y-4">
                       <div>
@@ -341,6 +1089,216 @@ export default function PublicBookingPage({
                           disabled={loading}
                         />
                       </div>
+
+                      {/* Dynamic Custom Intake Form Fields */}
+                      {(event?.intakeFields ?? []).length > 0 && (
+                        <div className="space-y-4 border-t border-slate-100 pt-4">
+                          <p className="text-xs font-bold text-slate-700">
+                            اطلاعات تکمیلی پیش از جلسه
+                          </p>
+                          {event!.intakeFields!.map((field) => (
+                            <div key={field.id} data-testid={`intake-field-${field.key}`}>
+                              <label className="field-label">
+                                {field.labelFa}
+                                {field.isRequired && (
+                                  <span className="mr-1 text-red-600">*</span>
+                                )}
+                              </label>
+
+                              {field.fieldType === 'TEXTAREA' ? (
+                                <textarea
+                                  rows={3}
+                                  required={field.isRequired}
+                                  value={String(intakeAnswers[field.key] ?? '')}
+                                  onChange={(e) =>
+                                    setIntakeAnswers({
+                                      ...intakeAnswers,
+                                      [field.key]: e.target.value,
+                                    })
+                                  }
+                                  className="field h-auto py-2.5"
+                                />
+                              ) : field.fieldType === 'SELECT' ? (
+                                <select
+                                  required={field.isRequired}
+                                  value={String(intakeAnswers[field.key] ?? '')}
+                                  onChange={(e) =>
+                                    setIntakeAnswers({
+                                      ...intakeAnswers,
+                                      [field.key]: e.target.value,
+                                    })
+                                  }
+                                  className="field"
+                                >
+                                  <option value="">انتخاب کنید...</option>
+                                  {field.options.map((opt) => (
+                                    <option key={opt} value={opt}>
+                                      {opt}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : field.fieldType === 'CHECKBOX' ? (
+                                <label className="flex items-center gap-2 text-xs text-slate-700">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(intakeAnswers[field.key])}
+                                    onChange={(e) =>
+                                      setIntakeAnswers({
+                                        ...intakeAnswers,
+                                        [field.key]: e.target.checked,
+                                      })
+                                    }
+                                  />
+                                  تایید می‌کنم
+                                </label>
+                              ) : (
+                                <input
+                                  type={field.fieldType === 'NUMBER' ? 'number' : 'text'}
+                                  required={field.isRequired}
+                                  value={String(intakeAnswers[field.key] ?? '')}
+                                  onChange={(e) =>
+                                    setIntakeAnswers({
+                                      ...intakeAnswers,
+                                      [field.key]: e.target.value,
+                                    })
+                                  }
+                                  className="field"
+                                />
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Pricing, Coupon & Payment Method Checkout */}
+                      {(event?.priceToman ?? 0) > 0 && (
+                        <div className="space-y-4 border-t border-slate-100 pt-4">
+                          <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs space-y-2">
+                            <p className="flex justify-between">
+                              <span className="text-slate-600">مبلغ پایه خدمت</span>
+                              <span className="font-semibold text-slate-900 tabular-nums">
+                                {toPersianDigits(
+                                  new Intl.NumberFormat('en-US').format(event?.priceToman ?? 0),
+                                )}{' '}
+                                تومان
+                              </span>
+                            </p>
+                            {appliedCoupon && (
+                              <p className="flex justify-between text-emerald-700">
+                                <span>تخفیف ({appliedCoupon.code})</span>
+                                <span className="font-semibold tabular-nums">
+                                  -
+                                  {toPersianDigits(
+                                    new Intl.NumberFormat('en-US').format(
+                                      appliedCoupon.discountAmountToman,
+                                    ),
+                                  )}{' '}
+                                  تومان
+                                </span>
+                              </p>
+                            )}
+                            <p className="flex justify-between border-t border-slate-200 pt-2 text-sm font-bold text-slate-900">
+                              <span>مبلغ قابل پرداخت</span>
+                              <span className="tabular-nums" data-testid="checkout-net-amount">
+                                {paymentMethod === 'MEMBERSHIP'
+                                  ? '۰ تومان (کسر از اشتراک)'
+                                  : `${toPersianDigits(
+                                      new Intl.NumberFormat('en-US').format(
+                                        appliedCoupon
+                                          ? appliedCoupon.netAmountToman
+                                          : (event?.priceToman ?? 0),
+                                      ),
+                                    )} تومان`}
+                              </span>
+                            </p>
+                          </div>
+
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              dir="ltr"
+                              value={couponCode}
+                              onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                              placeholder="کد تخفیف (مثلاً WELCOME20)"
+                              className="field flex-1 font-mono text-xs uppercase"
+                              data-testid="checkout-coupon-input"
+                            />
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={handleApplyCoupon}
+                              className="whitespace-nowrap"
+                              data-testid="apply-coupon-btn"
+                            >
+                              اعمال کد تخفیف
+                            </Button>
+                          </div>
+                          {couponMessage && (
+                            <p
+                              className={`text-xs ${
+                                appliedCoupon ? 'text-emerald-700' : 'text-red-700'
+                              }`}
+                              data-testid="coupon-feedback"
+                            >
+                              {couponMessage}
+                            </p>
+                          )}
+
+                          <div className="space-y-2">
+                            <p className="text-xs font-bold text-slate-700">روش پرداخت</p>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              {event?.allowOnline !== false && (
+                                <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 text-xs">
+                                  <input
+                                    type="radio"
+                                    name="paymentMethod"
+                                    checked={paymentMethod === 'ONLINE'}
+                                    onChange={() => setPaymentMethod('ONLINE')}
+                                    data-testid="pay-online-radio"
+                                  />
+                                  <span>پرداخت آنلاین امن</span>
+                                </label>
+                              )}
+                              {event?.allowCash !== false && (
+                                <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 text-xs">
+                                  <input
+                                    type="radio"
+                                    name="paymentMethod"
+                                    checked={paymentMethod === 'CASH'}
+                                    onChange={() => setPaymentMethod('CASH')}
+                                    data-testid="pay-cash-radio"
+                                  />
+                                  <span>پرداخت نقدی در محل</span>
+                                </label>
+                              )}
+                            </div>
+
+                            {activePasses.length > 0 && (
+                              <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs">
+                                <span className="flex items-center gap-2">
+                                  <input
+                                    type="radio"
+                                    name="paymentMethod"
+                                    checked={paymentMethod === 'MEMBERSHIP'}
+                                    onChange={() => setPaymentMethod('MEMBERSHIP')}
+                                    data-testid="pay-membership-radio"
+                                  />
+                                  <span>
+                                    استفاده از اشتراک فعال: {activePasses[0].planNameFa}
+                                  </span>
+                                </span>
+                                <span className="font-semibold text-emerald-800 tabular-nums">
+                                  {activePasses[0].remainingCredits !== null
+                                    ? `${toPersianDigits(String(activePasses[0].remainingCredits))} جلسه`
+                                    : 'نامحدود'}
+                                </span>
+                              </label>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
                       <Button
                         type="submit"
                         data-testid="confirm-booking-btn"

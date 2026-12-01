@@ -1,75 +1,76 @@
 // src/app/dashboard/layout.tsx
 'use client'
 
-import { getSessionFromCookie } from '@/lib/auth/session-client'
 import { useEffect, useState } from 'react'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
+import {
+  BarChart3,
+  Building2,
+  Calendar,
+  Clock,
+  Dumbbell,
+  Gift,
+  Layers,
+  LayoutGrid,
+  LogOut,
+  MapPin,
+  Plus,
+  ShieldCheck,
+  Ticket,
+  User,
+  Users,
+  Wallet,
+} from 'lucide-react'
+import { fetchCurrentSession, logoutClient } from '@/lib/auth/session-client'
 import type { SessionUser } from '@/lib/auth/session'
 
 const NAV = [
   { href: '/dashboard', label: 'داشبورد', icon: 'grid' },
-  { href: '/dashboard/availability', label: 'ساعت کار', icon: 'clock' },
+  { href: '/dashboard/businesses', label: 'کسب‌وکارها', icon: 'building' },
+  { href: '/dashboard/branches', label: 'شعبه‌ها', icon: 'pin' },
+  { href: '/dashboard/staff', label: 'پرسنل و متخصصان', icon: 'users' },
   { href: '/dashboard/event-types', label: 'انواع رویداد', icon: 'layers' },
   { href: '/dashboard/bookings', label: 'نوبت‌های من', icon: 'calendar' },
+  { href: '/dashboard/memberships', label: 'عضویت و باشگاه', icon: 'dumbbell' },
+  { href: '/dashboard/coupons', label: 'کدهای تخفیف', icon: 'ticket' },
+  { href: '/dashboard/finance', label: 'مالی و تسویه', icon: 'wallet' },
+  { href: '/dashboard/reports', label: 'گزارش‌ها', icon: 'reports' },
+  { href: '/dashboard/referrals', label: 'معرفی دوستان', icon: 'gift' },
+  { href: '/dashboard/availability', label: 'ساعت کار', icon: 'clock' },
   { href: '/dashboard/profile', label: 'پروفایل', icon: 'user' },
 ]
 
 function NavIcon({ name }: { name: string }) {
-  const common = {
-    viewBox: '0 0 24 24',
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: 1.7,
-    strokeLinecap: 'round' as const,
-    strokeLinejoin: 'round' as const,
-    className: 'h-5 w-5',
-    'aria-hidden': true,
-  }
-
   switch (name) {
+    case 'building':
+      return <Building2 className="h-5 w-5" aria-hidden />
+    case 'pin':
+      return <MapPin className="h-5 w-5" aria-hidden />
+    case 'users':
+      return <Users className="h-5 w-5" aria-hidden />
     case 'clock':
-      return (
-        <svg {...common}>
-          <circle cx="12" cy="12" r="9" />
-          <path d="M12 7v5l3 2" />
-        </svg>
-      )
+      return <Clock className="h-5 w-5" aria-hidden />
     case 'layers':
-      return (
-        <svg {...common}>
-          <path d="m12 3 8 4.5-8 4.5-8-4.5L12 3Z" />
-          <path d="m4 12 8 4.5 8-4.5M4 16.5 12 21l8-4.5" />
-        </svg>
-      )
+      return <Layers className="h-5 w-5" aria-hidden />
     case 'calendar':
-      return (
-        <svg {...common}>
-          <rect x="3" y="5" width="18" height="16" rx="3" />
-          <path d="M8 3v4M16 3v4M3 10h18" />
-        </svg>
-      )
+      return <Calendar className="h-5 w-5" aria-hidden />
+    case 'dumbbell':
+      return <Dumbbell className="h-5 w-5" aria-hidden />
+    case 'ticket':
+      return <Ticket className="h-5 w-5" aria-hidden />
+    case 'wallet':
+      return <Wallet className="h-5 w-5" aria-hidden />
+    case 'reports':
+      return <BarChart3 className="h-5 w-5" aria-hidden />
+    case 'gift':
+      return <Gift className="h-5 w-5" aria-hidden />
     case 'user':
-      return (
-        <svg {...common}>
-          <circle cx="12" cy="8" r="4" />
-          <path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5" />
-        </svg>
-      )
+      return <User className="h-5 w-5" aria-hidden />
+    case 'admin':
+      return <ShieldCheck className="h-5 w-5" aria-hidden />
     default:
-      return (
-        <svg {...common}>
-          <rect x="3" y="3" width="7" height="7" rx="2" />
-          <rect x="14" y="3" width="7" height="7" rx="2" />
-          <rect x="3" y="14" width="7" height="7" rx="2" />
-          <rect x="14" y="14" width="7" height="7" rx="2" />
-        </svg>
-      )
+      return <LayoutGrid className="h-5 w-5" aria-hidden />
   }
-}
-
-function logout() {
-  document.cookie = 'tt_session=; path=/; max-age=0'
-  window.location.href = '/auth'
 }
 
 export default function DashboardLayout({
@@ -78,23 +79,38 @@ export default function DashboardLayout({
   const [session, setSession] = useState<SessionUser | null>(null)
   const [loading, setLoading] = useState(true)
   const pathname = usePathname()
+  const router = useRouter()
 
   useEffect(() => {
-    const s = getSessionFromCookie()
-    setSession(s)
-    setLoading(false)
-  }, [])
+    let active = true
+    fetchCurrentSession().then((user) => {
+      if (!active) return
+      if (!user) {
+        router.replace('/auth')
+        return
+      }
+      setSession(user)
+      setLoading(false)
+    })
+    return () => {
+      active = false
+    }
+  }, [router, pathname])
 
-  if (loading) return null
-
-  if (!session) {
-    document.cookie = 'tt_session=; path=/; max-age=0'
-    window.location.href = '/auth'
-    return null
+  const handleLogout = async () => {
+    await logoutClient()
+    router.replace('/auth')
   }
+
+  if (loading || !session) return null
 
   const isActive = (href: string) =>
     href === '/dashboard' ? pathname === href : pathname.startsWith(href)
+
+  const navItems =
+    session.platformRole === 'SUPER_ADMIN'
+      ? [...NAV, { href: '/admin', label: 'مدیریت کل', icon: 'admin' }]
+      : NAV
 
   return (
     <div className="min-h-screen bg-[#FAFAF8] text-right text-slate-900 rtl">
@@ -109,15 +125,24 @@ export default function DashboardLayout({
               time-table<span className="text-primary">.ir</span>
             </span>
           </a>
-          <button
-            onClick={logout}
-            className="rounded-lg px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
-          >
-            خروج
-          </button>
+          <div className="flex items-center gap-2">
+            <a
+              href="/onboarding"
+              className="rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-semibold text-primary"
+            >
+              کسب‌وکار جدید
+            </a>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="rounded-lg px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
+            >
+              خروج
+            </button>
+          </div>
         </div>
         <nav className="flex gap-1 overflow-x-auto px-2 pb-2">
-          {NAV.map((item) => (
+          {navItems.map((item) => (
             <a
               key={item.href}
               href={item.href}
@@ -150,7 +175,7 @@ export default function DashboardLayout({
           </div>
 
           <nav className="flex-1 space-y-1 overflow-y-auto p-3">
-            {NAV.map((item) => (
+            {navItems.map((item) => (
               <a
                 key={item.href}
                 href={item.href}
@@ -167,29 +192,26 @@ export default function DashboardLayout({
             ))}
           </nav>
 
-          <div className="border-t border-slate-100 p-3">
+          <div className="space-y-2 border-t border-slate-100 p-3">
+            <a
+              href="/onboarding"
+              className="flex items-center justify-center gap-1.5 rounded-xl bg-primary px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-primary/90"
+            >
+              <Plus className="h-4 w-4" aria-hidden />
+              راه‌اندازی کسب‌وکار جدید
+            </a>
             <a
               href="/book/demo"
-              className="mb-2 flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-slate-800"
+              className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
             >
-              مشاهدهٔ صفحهٔ رزرو
+              مشاهدهٔ صفحهٔ رزرو نمونه
             </a>
             <button
-              onClick={logout}
+              type="button"
+              onClick={handleLogout}
               className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-red-600 transition hover:bg-red-50"
             >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.7"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="h-5 w-5"
-                aria-hidden
-              >
-                <path d="M15 17l5-5-5-5M20 12H9M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6" />
-              </svg>
+              <LogOut className="h-5 w-5" aria-hidden />
               خروج
             </button>
           </div>

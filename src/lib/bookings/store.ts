@@ -2,11 +2,27 @@
 // In-memory booking store shared by the booking API routes.
 // Route handlers are bundled separately in dev, so the store is pinned to
 // globalThis to guarantee one store per server process.
-// Every record carries the host account it belongs to so dashboards can only
-// read (and cancel) their own bookings.
+
+import type { RescheduleRequestRecord } from '@/lib/tenants/types'
+
+export interface IntakeAnswerItem {
+  fieldId: string
+  key: string
+  labelFa: string
+  value: string | string[] | boolean | number
+}
+
+export type BookingPaymentMethod = 'ONLINE' | 'CASH' | 'MEMBERSHIP' | 'FREE'
+export type BookingPaymentStatus = 'UNPAID' | 'PAID' | 'REFUNDED' | 'SETTLED_CASH'
+
 export interface BookingRecord {
   id: string
   hostId: string
+  businessId?: string | null
+  branchId?: string | null
+  staffMemberId?: string | null
+  staffName?: string | null
+  customerId?: string | null
   eventTypeId: string
   eventTitle: string
   attendeeName: string
@@ -14,18 +30,38 @@ export interface BookingRecord {
   attendeeEmail?: string
   startTime: Date
   endTime: Date
-  status: string
+  status: string // 'confirmed' | 'PENDING_APPROVAL' | 'cancelled' | 'rejected'
+  paymentMethod?: BookingPaymentMethod
+  paymentStatus?: BookingPaymentStatus
+  grossAmountToman?: number
+  discountAmountToman?: number
+  netAmountToman?: number
+  platformFeeToman?: number
+  couponId?: string | null
+  customerMembershipId?: string | null
+  rejectionReason?: string | null
+  intakeAnswers?: IntakeAnswerItem[]
   jalaliDateFa: string
   createdAt: Date
 }
 
 const globalForBookings = globalThis as unknown as {
   __ttBookingStore?: Map<string, BookingRecord>
+  __ttRescheduleStore?: Map<string, RescheduleRequestRecord>
 }
 
 const store: Map<string, BookingRecord> =
   globalForBookings.__ttBookingStore ??
   (globalForBookings.__ttBookingStore = new Map())
+
+const rescheduleStore: Map<string, RescheduleRequestRecord> =
+  globalForBookings.__ttRescheduleStore ??
+  (globalForBookings.__ttRescheduleStore = new Map())
+
+export function isBookingBlockingStatus(status: string): boolean {
+  const s = status.toLowerCase()
+  return s !== 'cancelled' && s !== 'rejected'
+}
 
 export function listBookings(hostId: string): BookingRecord[] {
   return Array.from(store.values())
@@ -33,10 +69,38 @@ export function listBookings(hostId: string): BookingRecord[] {
     .sort((a, b) => a.startTime.getTime() - b.startTime.getTime())
 }
 
+export function listBookingsForHostOrBusinesses(
+  hostId: string,
+  businessIds: string[],
+): BookingRecord[] {
+  const bSet = new Set(businessIds)
+  return Array.from(store.values())
+    .filter(
+      (b) =>
+        b.hostId === hostId ||
+        (b.businessId ? bSet.has(b.businessId) : false),
+    )
+    .sort((a, b) => a.startTime.getTime() - b.startTime.getTime())
+}
+
+export function listBookingsForCustomerPhone(phone: string): BookingRecord[] {
+  return Array.from(store.values())
+    .filter((b) => b.attendeePhone === phone)
+    .sort((a, b) => b.startTime.getTime() - a.startTime.getTime())
+}
+
 export function getBooking(id: string, hostId: string): BookingRecord | null {
   const booking = store.get(id)
   if (!booking || booking.hostId !== hostId) return null
   return booking
+}
+
+export function getBookingByIdAnyHost(id: string): BookingRecord | null {
+  return store.get(id) ?? null
+}
+
+export function listAllBookingsInMemory(): BookingRecord[] {
+  return Array.from(store.values())
 }
 
 export function addBooking(record: BookingRecord): BookingRecord {
@@ -48,17 +112,41 @@ export function updateBooking(
   id: string,
   hostId: string,
   patch: Partial<Omit<BookingRecord, 'id' | 'hostId'>>,
+  allowBusinessOverride = false,
 ): BookingRecord | null {
   const existing = store.get(id)
-  if (!existing || existing.hostId !== hostId) return null
+  if (!existing || (!allowBusinessOverride && existing.hostId !== hostId)) return null
   const next = { ...existing, ...patch }
   store.set(id, next)
   return next
 }
 
 /**
- * True when another non-cancelled booking for the same host and event type
- * overlaps the range.
+ * Count overlapping active bookings scoped to staffMemberId (if multi-staff) or eventTypeId (legacy/group).
+ */
+export function countOverlappingBookings(params: {
+  hostId: string
+  eventTypeId: string
+  staffMemberId?: string | null
+  start: Date
+  end: Date
+  excludeId?: string
+}): number {
+  const { hostId, eventTypeId, staffMemberId, start, end, excludeId } = params
+  return Array.from(store.values()).filter((b) => {
+    if (b.id === excludeId) return false
+    if (!isBookingBlockingStatus(b.status)) return false
+    if (!(b.startTime < end && b.endTime > start)) return false
+
+    if (staffMemberId) {
+      return b.staffMemberId === staffMemberId
+    }
+    return b.hostId === hostId && b.eventTypeId === eventTypeId
+  }).length
+}
+
+/**
+ * True when another blocking booking overlaps the range.
  */
 export function hasOverlap(
   hostId: string,
@@ -66,18 +154,53 @@ export function hasOverlap(
   start: Date,
   end: Date,
   excludeId?: string,
+  staffMemberId?: string | null,
+  capacity = 1,
 ): boolean {
-  return Array.from(store.values()).some(
-    (b) =>
-      b.hostId === hostId &&
-      b.id !== excludeId &&
-      b.eventTypeId === eventTypeId &&
-      b.status !== 'cancelled' &&
-      b.startTime < end &&
-      b.endTime > start,
-  )
+  const count = countOverlappingBookings({
+    hostId,
+    eventTypeId,
+    staffMemberId,
+    start,
+    end,
+    excludeId,
+  })
+  return count >= Math.max(1, capacity)
+}
+
+export function addRescheduleRequestInMemory(
+  record: RescheduleRequestRecord,
+): RescheduleRequestRecord {
+  rescheduleStore.set(record.id, record)
+  return record
+}
+
+export function listRescheduleRequestsForBookingInMemory(
+  bookingId: string,
+): RescheduleRequestRecord[] {
+  return Array.from(rescheduleStore.values())
+    .filter((r) => r.bookingId === bookingId)
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+}
+
+export function getRescheduleRequestInMemory(
+  id: string,
+): RescheduleRequestRecord | null {
+  return rescheduleStore.get(id) ?? null
+}
+
+export function updateRescheduleRequestInMemory(
+  id: string,
+  patch: Partial<RescheduleRequestRecord>,
+): RescheduleRequestRecord | null {
+  const existing = rescheduleStore.get(id)
+  if (!existing) return null
+  const updated = { ...existing, ...patch }
+  rescheduleStore.set(id, updated)
+  return updated
 }
 
 export function clearBookingStore(): void {
   store.clear()
+  rescheduleStore.clear()
 }

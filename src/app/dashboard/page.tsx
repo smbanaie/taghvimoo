@@ -2,7 +2,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { getSessionFromCookie } from '@/lib/auth/session-client'
+import { fetchCurrentSession } from '@/lib/auth/session-client'
 import { toPersianDigits } from '@/lib/jalali/adapter'
 import type { SessionUser } from '@/lib/auth/session'
 
@@ -68,24 +68,19 @@ export default function DashboardPage() {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    const s = getSessionFromCookie()
-    setSession(s)
-
-    if (!s) {
-      setLoading(false)
-      return
-    }
-
     let active = true
 
-    fetch('/api/bookings')
-      .then(async (res) => {
+    Promise.all([
+      fetchCurrentSession(),
+      fetch('/api/bookings', { credentials: 'include' }).then(async (res) => {
         const data = await res.json()
         if (!res.ok) throw new Error(data.error || 'خطا در دریافت نوبت‌ها.')
         return data
-      })
-      .then((data) => {
+      }),
+    ])
+      .then(([user, data]) => {
         if (!active) return
+        setSession(user)
         setBookings(Array.isArray(data.bookings) ? data.bookings : [])
         if (data.stats) setStats(data.stats)
       })
@@ -103,7 +98,6 @@ export default function DashboardPage() {
 
   if (loading || !session) return null
 
-  // Most recent bookings, newest first, for the "recent" table.
   const recent = bookings.slice(-5).reverse()
 
   return (

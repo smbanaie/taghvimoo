@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { getSessionFromCookie } from '@/lib/auth/session-client'
+import { fetchCurrentSession } from '@/lib/auth/session-client'
 import type { SessionUser } from '@/lib/auth/session'
 import { PERSIAN_WEEKDAYS, toPersianDigits } from '@/lib/jalali/adapter'
 
@@ -23,12 +23,13 @@ export default function AvailabilityPage() {
   const [endTime, setEndTime] = useState('17:00')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
 
   const loadAvailability = useCallback(async () => {
     try {
-      const res = await fetch('/api/availability')
+      const res = await fetch('/api/availability', { credentials: 'include' })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'خطا در دریافت ساعت‌های کاری.')
       setRows(Array.isArray(data.availability) ? data.availability : [])
@@ -41,13 +42,14 @@ export default function AvailabilityPage() {
   }, [])
 
   useEffect(() => {
-    const s = getSessionFromCookie()
-    setSession(s)
-    if (!s) {
-      setLoading(false)
-      return
-    }
-    loadAvailability()
+    fetchCurrentSession().then((s) => {
+      setSession(s)
+      if (!s) {
+        setLoading(false)
+        return
+      }
+      loadAvailability()
+    })
   }, [loadAvailability])
 
   const handleAdd = async (e: React.FormEvent) => {
@@ -71,6 +73,7 @@ export default function AvailabilityPage() {
       const res = await fetch('/api/availability', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ weekday, startTime, endTime }),
       })
       const data = await res.json()
@@ -102,6 +105,7 @@ export default function AvailabilityPage() {
       const res = await fetch(`/api/availability/${row.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ isActive: !row.isActive }),
       })
       const data = await res.json()
@@ -120,13 +124,13 @@ export default function AvailabilityPage() {
   }
 
   const handleDelete = async (row: AvailabilityRow) => {
-    if (!window.confirm('این بازه زمانی حذف شود؟')) return
     setError(null)
     setMessage(null)
 
     try {
       const res = await fetch(`/api/availability/${row.id}`, {
         method: 'DELETE',
+        credentials: 'include',
       })
 
       if (!res.ok) {
@@ -136,6 +140,7 @@ export default function AvailabilityPage() {
       }
 
       setRows((current) => current.filter((r) => r.id !== row.id))
+      setConfirmDeleteId(null)
     } catch {
       setError('خطا در برقراری اتصال به سرور.')
     }
@@ -296,14 +301,36 @@ export default function AvailabilityPage() {
                     >
                       {row.isActive ? 'غیرفعال کردن' : 'فعال کردن'}
                     </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => handleDelete(row)}
-                    >
-                      حذف
-                    </Button>
+                    {confirmDeleteId === row.id ? (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          onClick={() => handleDelete(row)}
+                          className="ml-2"
+                        >
+                          تأیید حذف
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setConfirmDeleteId(null)}
+                        >
+                          انصراف
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setConfirmDeleteId(row.id)}
+                      >
+                        حذف
+                      </Button>
+                    )}
                   </td>
                 </tr>
               ))

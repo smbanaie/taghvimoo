@@ -1,21 +1,81 @@
+// src/app/book/[demo]/page.tsx
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Calendar, Check, ChevronLeft, Clock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { JalaliDatePicker } from '@/components/ui/jalali-date-picker'
-import { toJalaliDisplay, formatJalali, jalaliMonthName } from '@/lib/jalali/adapter'
+import {
+  formatIsoDateLocal,
+  formatJalali,
+  jalaliMonthName,
+  toJalaliDisplay,
+  toPersianDigits,
+} from '@/lib/jalali/adapter'
 
-const EVENTS = [
-  { id: 'consultation', title: 'مشاوره', titleFa: 'مشاوره', duration: '۳۰ دقیقه' },
-  { id: 'followup', title: 'پیگیری', titleFa: 'پیگیری', duration: '۱۵ دقیقه' },
+interface PublicService {
+  id: string
+  title: string
+  titleFa: string
+  durationMinutes: number
+  priceLabel?: string
+}
+
+interface ComputedSlot {
+  startTime: string
+  endTime: string
+  label: string
+}
+
+const DEFAULT_EVENTS: PublicService[] = [
+  {
+    id: 'consultation',
+    title: 'Consultation',
+    titleFa: 'مشاوره',
+    durationMinutes: 30,
+    priceLabel: '۰ تومان',
+  },
+  {
+    id: 'followup',
+    title: 'Follow-up',
+    titleFa: 'پیگیری',
+    durationMinutes: 15,
+    priceLabel: '۰ تومان',
+  },
 ]
 
 const STEP_LABELS = ['انتخاب خدمت', 'تاریخ و زمان', 'اطلاعات شما']
 
-export default function BookingPage() {
+function formatTehranTime(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Tehran',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(new Date(iso))
+  } catch {
+    return ''
+  }
+}
+
+export default function BookingPage({
+  params,
+}: Readonly<{ params: { demo: string } }>) {
+  const slug = params?.demo || 'demo'
+  const [host, setHost] = useState({
+    id: 'demo-host',
+    name: 'میزبان نمونه',
+    title: 'صفحهٔ رزرو اختصاصی',
+  })
+  const [events, setEvents] = useState<PublicService[]>(DEFAULT_EVENTS)
+
   const [step, setStep] = useState<'event' | 'date' | 'attendee' | 'confirm'>('event')
   const [selectedEvent, setSelectedEvent] = useState<string | null>(null)
   const [selectedDate, setSelectedDate] = useState<Date | null>(null)
+  const [slots, setSlots] = useState<ComputedSlot[]>([])
+  const [slotsLoading, setSlotsLoading] = useState(false)
+  const [selectedSlot, setSelectedSlot] = useState<ComputedSlot | null>(null)
   const [attendeeName, setAttendeeName] = useState('')
   const [attendeePhone, setAttendeePhone] = useState('')
   const [booking, setBooking] = useState<{
@@ -26,17 +86,77 @@ export default function BookingPage() {
     startTime: string
     endTime: string
     status: string
+    timeLabel?: string
   } | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  useEffect(() => {
+    let active = true
+    fetch(`/api/v1/public/hosts/${encodeURIComponent(slug)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return
+        if (data.host) {
+          setHost({
+            id: data.host.id,
+            name: data.host.name,
+            title: data.host.title,
+          })
+        }
+        if (Array.isArray(data.services) && data.services.length > 0) {
+          setEvents(data.services)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [slug])
+
+  useEffect(() => {
+    if (!selectedEvent || !selectedDate) {
+      setSlots([])
+      return
+    }
+
+    let active = true
+    setSlotsLoading(true)
+    setSelectedSlot(null)
+    setError(null)
+
+    const dateIso = formatIsoDateLocal(selectedDate)
+    fetch(
+      `/api/v1/public/slots?eventTypeId=${encodeURIComponent(selectedEvent)}&date=${encodeURIComponent(dateIso)}&hostId=${encodeURIComponent(host.id)}`,
+    )
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active) return
+        setSlots(Array.isArray(data.slots) ? data.slots : [])
+      })
+      .catch(() => {
+        if (active) setSlots([])
+      })
+      .finally(() => {
+        if (active) setSlotsLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [selectedEvent, selectedDate, host.id])
+
   const handleSelectEvent = (id: string) => {
     setSelectedEvent(id)
+    setSelectedDate(null)
+    setSelectedSlot(null)
+    setSlots([])
+    setError(null)
     setStep('date')
   }
 
   const handleContinue = () => {
-    if (!selectedDate) return
+    if (!selectedDate || !selectedSlot) return
     setStep('attendee')
   }
 
@@ -45,14 +165,11 @@ export default function BookingPage() {
     setLoading(true)
     setError(null)
 
-    if (!selectedEvent || !selectedDate || !attendeeName || !attendeePhone) {
+    if (!selectedEvent || !selectedSlot || !attendeeName || !attendeePhone) {
       setLoading(false)
       setError('لطفاً تمام فیلدها را پر کنید.')
       return
     }
-
-    const start = new Date(selectedDate)
-    const end = new Date(start.getTime() + 30 * 60000)
 
     try {
       const res = await fetch('/api/bookings', {
@@ -62,8 +179,8 @@ export default function BookingPage() {
           eventTypeId: selectedEvent,
           attendeeName,
           attendeePhone,
-          startTime: start.toISOString(),
-          endTime: end.toISOString(),
+          startTime: selectedSlot.startTime,
+          endTime: selectedSlot.endTime,
         }),
       })
 
@@ -88,13 +205,15 @@ export default function BookingPage() {
     setStep('event')
     setSelectedEvent(null)
     setSelectedDate(null)
+    setSelectedSlot(null)
+    setSlots([])
     setAttendeeName('')
     setAttendeePhone('')
     setBooking(null)
     setError(null)
   }
 
-  const event = EVENTS.find((e) => e.id === selectedEvent)
+  const event = events.find((e) => e.id === selectedEvent)
   const jalali = selectedDate ? toJalaliDisplay(selectedDate) : null
   const jalaliDisplay = jalali
     ? `${jalaliMonthName(jalali.jm)} ${formatJalali(jalali)}`
@@ -126,44 +245,28 @@ export default function BookingPage() {
           <aside className="border-b border-slate-100 bg-slate-50/70 p-6 sm:p-8 lg:border-b-0 lg:border-l">
             <div className="flex items-center gap-3">
               <div className="grid h-12 w-12 place-items-center rounded-full bg-primary/10 text-base font-bold text-primary">
-                م
+                {host.name.slice(0, 1)}
               </div>
               <div>
-                <p className="text-sm font-semibold text-slate-900">میزبان نمونه</p>
-                <p className="text-xs text-slate-500">صفحهٔ رزرو اختصاصی</p>
+                <p className="text-sm font-semibold text-slate-900">{host.name}</p>
+                <p className="text-xs text-slate-500">{host.title}</p>
               </div>
             </div>
 
             <div className="mt-6 space-y-1.5 text-sm">
               <p className="flex items-center gap-2 font-medium text-slate-800">
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  strokeLinecap="round"
-                  className="h-4 w-4 text-slate-400"
-                  aria-hidden
-                >
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="M12 7v5l3 2" />
-                </svg>
-                {event ? `${event.duration} · ${event.titleFa}` : 'انتخاب خدمت'}
+                <Clock className="h-4 w-4 text-slate-400" aria-hidden />
+                {event
+                  ? `${toPersianDigits(String(event.durationMinutes))} دقیقه · ${event.titleFa}`
+                  : 'انتخاب خدمت'}
               </p>
               <p className="flex items-center gap-2 text-slate-500">
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  strokeLinecap="round"
-                  className="h-4 w-4 text-slate-400"
-                  aria-hidden
-                >
-                  <rect x="3" y="5" width="18" height="16" rx="3" />
-                  <path d="M8 3v4M16 3v4M3 10h18" />
-                </svg>
-                {jalaliDisplay ?? 'تاریخ هنوز انتخاب نشده'}
+                <Calendar className="h-4 w-4 text-slate-400" aria-hidden />
+                {jalaliDisplay
+                  ? selectedSlot
+                    ? `${jalaliDisplay} · ساعت ${toPersianDigits(selectedSlot.label)}`
+                    : jalaliDisplay
+                  : 'تاریخ هنوز انتخاب نشده'}
               </p>
             </div>
 
@@ -228,7 +331,7 @@ export default function BookingPage() {
                 </p>
 
                 <div className="mt-5 space-y-3" data-testid="event-list">
-                  {EVENTS.map((ev) => (
+                  {events.map((ev) => (
                     <button
                       key={ev.id}
                       type="button"
@@ -239,18 +342,7 @@ export default function BookingPage() {
                       <span className="flex w-full items-center justify-between gap-4">
                         <span className="flex items-center gap-3">
                           <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary/10 text-primary">
-                            <svg
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="1.7"
-                              strokeLinecap="round"
-                              className="h-5 w-5"
-                              aria-hidden
-                            >
-                              <rect x="3" y="5" width="18" height="16" rx="3" />
-                              <path d="M8 3v4M16 3v4M3 10h18" />
-                            </svg>
+                            <Calendar className="h-5 w-5" aria-hidden />
                           </span>
                           <span>
                             <span
@@ -260,22 +352,11 @@ export default function BookingPage() {
                               {ev.titleFa}
                             </span>
                             <span className="mt-0.5 block text-xs font-normal text-slate-500">
-                              {ev.duration}
+                              {toPersianDigits(String(ev.durationMinutes))} دقیقه
                             </span>
                           </span>
                         </span>
-                        <svg
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          className="h-4 w-4 rotate-180 text-slate-400"
-                          aria-hidden
-                        >
-                          <path d="M9 6l6 6-6 6" />
-                        </svg>
+                        <ChevronLeft className="h-4 w-4 text-slate-400" aria-hidden />
                       </span>
                     </button>
                   ))}
@@ -285,26 +366,84 @@ export default function BookingPage() {
 
             {step === 'date' && (
               <div className="mt-6" data-testid="date-selection">
-                <h2
-                  className="text-lg font-semibold text-slate-900"
-                  data-testid="date-title"
-                >
-                  انتخاب تاریخ و زمان
-                </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  روز مورد نظر را از تقویم شمسی انتخاب کنید.
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2
+                      className="text-lg font-semibold text-slate-900"
+                      data-testid="date-title"
+                    >
+                      انتخاب تاریخ و زمان
+                    </h2>
+                    <p className="mt-1 text-sm text-slate-500">
+                      روز مورد نظر را از تقویم شمسی انتخاب کنید و ساعت خالی را برگزینید.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setStep('event')}
+                  >
+                    بازگشت
+                  </Button>
+                </div>
 
                 <div className="mt-5">
                   <JalaliDatePicker
                     data-testid="booking-jalali-picker"
+                    value={selectedDate}
                     onChange={setSelectedDate}
                   />
                 </div>
 
+                {selectedDate && (
+                  <div className="mt-5" data-testid="time-slots-section">
+                    <p className="mb-2.5 text-sm font-semibold text-slate-800">
+                      ساعت‌های آزاد (به وقت تهران)
+                    </p>
+                    {slotsLoading ? (
+                      <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-500">
+                        در حال بررسی زمان‌های خالی...
+                      </p>
+                    ) : slots.length === 0 ? (
+                      <p
+                        data-testid="no-slots-message"
+                        className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800"
+                      >
+                        در این تاریخ زمان خالی وجود ندارد. لطفاً روز دیگری را انتخاب کنید.
+                      </p>
+                    ) : (
+                      <div
+                        className="grid grid-cols-3 gap-2 sm:grid-cols-4"
+                        data-testid="slots-grid"
+                      >
+                        {slots.map((slot) => {
+                          const active = selectedSlot?.startTime === slot.startTime
+                          return (
+                            <button
+                              key={slot.startTime}
+                              type="button"
+                              onClick={() => setSelectedSlot(slot)}
+                              data-testid="slot-option"
+                              aria-pressed={active}
+                              className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                                active
+                                  ? 'border-primary bg-primary text-white shadow-sm'
+                                  : 'border-slate-200 bg-white text-slate-700 hover:border-primary/40 hover:bg-slate-50'
+                              }`}
+                            >
+                              {toPersianDigits(slot.label)}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <Button
                   onClick={handleContinue}
-                  disabled={!selectedDate}
+                  disabled={!selectedDate || !selectedSlot}
                   data-testid="continue-to-attendee"
                   className="mt-5 w-full"
                 >
@@ -315,15 +454,27 @@ export default function BookingPage() {
 
             {step === 'attendee' && (
               <div className="mt-6" data-testid="attendee-selection">
-                <h2
-                  className="text-lg font-semibold text-slate-900"
-                  data-testid="attendee-title"
-                >
-                  اطلاعات مشترک
-                </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  نام و شماره همراه خود را وارد کنید تا نوبت به نام شما ثبت شود.
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2
+                      className="text-lg font-semibold text-slate-900"
+                      data-testid="attendee-title"
+                    >
+                      اطلاعات مشترک
+                    </h2>
+                    <p className="mt-1 text-sm text-slate-500">
+                      نام و شماره همراه خود را وارد کنید تا نوبت به نام شما ثبت شود.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setStep('date')}
+                  >
+                    بازگشت
+                  </Button>
+                </div>
 
                 <form onSubmit={handleConfirm} className="mt-5 space-y-4">
                   <div>
@@ -371,18 +522,7 @@ export default function BookingPage() {
             {step === 'confirm' && booking && (
               <div className="mt-6" data-testid="confirmation">
                 <span className="grid h-12 w-12 place-items-center rounded-full bg-emerald-50 text-emerald-600">
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    className="h-6 w-6"
-                    aria-hidden
-                  >
-                    <path d="m5 12 4.5 4.5L19 7" />
-                  </svg>
+                  <Check className="h-6 w-6" aria-hidden />
                 </span>
                 <h2
                   className="mt-4 text-xl font-bold text-slate-900"
@@ -409,7 +549,11 @@ export default function BookingPage() {
                   <p className="flex justify-between gap-4">
                     <span className="text-slate-500">زمان</span>
                     <span className="font-medium text-slate-900">
-                      {new Date(booking.startTime).toTimeString().slice(0, 5)}
+                      {toPersianDigits(
+                        booking.timeLabel ||
+                          selectedSlot?.label ||
+                          formatTehranTime(booking.startTime),
+                      )}
                     </span>
                   </p>
                   <p className="flex justify-between gap-4">

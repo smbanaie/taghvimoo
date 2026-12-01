@@ -1,0 +1,76 @@
+# Engineering & AI Agent Guidelines (`AGENTS.md`) — time-table.ir
+
+This file defines mandatory architectural, security, localization, and testing rules for engineers and AI coding agents working on `time-table.ir`.
+
+---
+
+## 1. Repository Mental Model & Current Caveats
+
+- **Current Phase:** Transitioning from an early single-host Next.js MVP to a multi-tenant scheduling, membership, and marketplace platform (Web + React Native + Telegram/Instagram bots).
+- **Known Broken/Mocked Modules in Baseline (Do Not Rely On):**
+  - `src/app/dashboard/layout.tsx` uses client-side `document.cookie` parsing, which breaks when `tt_session` is `HttpOnly` in production. Migrate to server-side `getSession()` / `/api/v1/auth/me`.
+  - `src/app/dashboard/event-types/page.tsx` and `src/app/dashboard/profile/page.tsx` currently use fake client state (`useState` / `setTimeout`). Replace with real API routes backed by Prisma.
+  - `src/app/[username]/page.tsx` hardcodes `HOST` and `EVENT_TYPES` and ignores real availability. Replace with dynamic slug lookup and slot calculation.
+  - `src/components/ui/jalali-date-picker.tsx` uses native `<input type="date">`. Replace with a genuine Jalali calendar grid component.
+
+---
+
+## 2. Non-Negotiable Engineering Invariants
+
+### 2.1 Date, Time & Calendar Rules
+1. **Gregorian UTC in Backend/DB:** All database timestamps (`startTime`, `endTime`, `expiresAt`, `createdAt`) MUST be stored as Gregorian UTC (`TIMESTAMPTZ` / ISO-8601).
+2. **Jalali Only at Presentation/Input:** Convert dates via `src/lib/jalali/adapter.ts` (`jalaali-js`). Never perform slot overlap, lead time, or billing-cycle math on Jalali strings.
+3. **Week Start & Timezone:** Default timezone is `Asia/Tehran` (with full IANA support). Weekdays are indexed `0 = شنبه (Saturday)` through `6 = جمعه (Friday)`.
+
+### 2.2 Scheduling & Concurrency Safety
+1. **No Client-Trusted Slots:** Always revalidate slot availability and capacity inside a PostgreSQL transaction (`SELECT ... FOR UPDATE` or exclusion constraint) when creating or rescheduling a booking.
+2. **Multi-Staff Awareness:** Conflict checks must be scoped to `(staffMemberId, startTime, endTime)` for 1-on-1 services (so multiple barbers/dentists in one branch can serve different clients at the same time) and to `capacity` for group classes.
+
+### 2.3 Financial & 1% Platform Fee Rules
+1. **Integer Currency Only:** Store all prices, discounts, fees, and ledger balances as integer Tomans (or Rials) — never floats.
+2. **Immutable Ledger:** Never mutate `PaymentTransaction` amounts or delete `LedgerEntry` rows. Adjustments/refunds append compensating ledger entries.
+3. **1% Commission:** Platform fee calculation (`Math.round(netAmount * 0.01)`) must live in a single shared domain helper tested with unit tests (covering online, cash, and discounted amounts).
+4. **Payment Idempotency:** Payment gateway verification callbacks must be idempotent using gateway `authority`/`refId` unique keys.
+
+### 2.4 Multi-Tenancy, RBAC & Privacy
+1. **Server-Side Ownership Checks:** Every query/mutation on `Business`, `Branch`, `Service`, `Booking`, `Coupon`, `ClientNote`, or `ChatThread` MUST verify `session.userId` + `BusinessMember` role against the target `businessId`.
+2. **Private Consultant Notes Isolation:** `ClientNote` routes MUST enforce `authorMemberId === currentMember.id` when `visibility === 'AUTHOR_ONLY'`. Never serialize private notes into any customer-facing or public API response.
+3. **Public vs. Private Businesses:** Directory, search, and recommendation queries MUST include `isPublic = true AND status = 'ACTIVE'`.
+
+### 2.5 Localization & RTL Discipline
+1. **No Hardcoded UI Strings:** Place all Persian copy in `src/lib/translations/fa.ts` (and fix existing corrupted strings such as `ورstieg`).
+2. **Proper Persian Typography:** Use Zero-Width Non-Joiner (نیم‌فاصله, `\u200C`) consistently (e.g., `می‌شود`, `نوبت‌ها`, `برنامه‌ریزی`), `dir="rtl"`, and CSS logical properties (`ms-*`, `me-*`, `ps-*`, `pe-*`, `text-start`) so RTL and LTR layouts stay clean.
+
+### 2.6 Omnichannel Notifications & Outbox
+1. Never await external SMS/Telegram/Push HTTP calls inside DB transactions or block HTTP responses on provider uptime.
+2. Write notification jobs to `NotificationOutbox` within the transaction and dispatch asynchronously.
+3. Never log plaintext OTP codes, secrets, or sensitive medical/consulting intake answers.
+
+---
+
+## 3. Security Checklist for Every PR
+
+- [ ] All request bodies validated with `Zod` on the server.
+- [ ] Cookie-based web mutations protected by CSRF; mobile clients use `Authorization: Bearer` tokens.
+- [ ] No `process.env.*` secrets referenced in `'use client'` files (remove `NEXTAUTH_SECRET` from `session-client.ts`).
+- [ ] Rate limiting applied to OTP, booking creation, search, coupons, and chat endpoints.
+- [ ] Upload endpoints validate MIME type, file size, and store in object storage (not local container disk).
+
+---
+
+## 4. Architecture Decision Records (ADRs)
+
+1. **Mandatory ADR Creation:** Every significant architectural decision — including database schema changes, auth/session model updates, payment/ledger rules, API versioning, mobile/bot protocols, or third-party provider integrations — MUST be documented in `/ADR/NNNN-kebab-case-title.md` using the template in `/ADR/README.md`.
+2. **Lifecycle:** Never overwrite historical accepted ADRs silently. If a decision changes, mark the old ADR `Superseded by ADR-XXXX` and add a new numbered ADR.
+3. **Index Sync:** Update the table in `/ADR/README.md` whenever a new ADR is added or its status changes.
+
+---
+
+## 5. Testing & Quality Gates
+
+1. **No Silent-Pass Tests:** Playwright E2E tests MUST NOT wrap assertions in `if (count > 0)` that pass when data is missing. Seed or create prerequisites via API and assert real state transitions.
+2. **Required Checks Before Merge:**
+   - `npm run lint` (0 warnings/errors)
+   - `npx tsc --noEmit` (strict TypeScript pass)
+   - Unit/integration tests (Jalali conversions, 1% fee ledger, concurrent booking race condition test)
+   - Playwright E2E suite covering Super Admin, Business Admin, Staff, Customer, and Bot/Mobile API contracts.

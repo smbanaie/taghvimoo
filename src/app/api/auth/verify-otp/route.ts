@@ -4,16 +4,19 @@
 // Verifies OTP and creates a session.
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { createSessionToken, setSessionCookie } from '@/lib/auth/session';
+import { createSessionToken, isSuperAdminPhone, setSessionCookie } from '@/lib/auth/session';
 import { normalizeDigits } from '@/lib/jalali/adapter';
 import { getOtp, deleteOtp } from '@/lib/auth/otp-store';
+import { getAuthSecret } from '@/lib/auth/secret';
+import { isDatabaseReady } from '@/lib/auth/session-helpers';
+import {
+  findOrCreateUserByPhoneInMemory,
+  findUserByPhoneInMemory,
+} from '@/lib/auth/user-store';
+import { applyReferralCode } from '@/lib/finance/repository';
 
 function normalizePhone(phone: string): string {
   return normalizeDigits(phone).replace(/^0/, '+98 ').replace(/\s/g, '');
-}
-
-function hasDatabase(): boolean {
-  return Boolean(process.env.DATABASE_URL);
 }
 
 // Normalized user shape shared by the database and in-memory paths
@@ -22,10 +25,25 @@ interface AppUser {
   phoneNumber: string;
   name: string | null;
   phoneVerified: boolean;
+  timezone: string;
+  locale: string;
+  platformRole: 'USER' | 'SUPER_ADMIN';
 }
 
 async function findUserByPhone(phone: string): Promise<AppUser | null> {
-  if (!hasDatabase()) return null;
+  if (!(await isDatabaseReady())) {
+    const mem = findUserByPhoneInMemory(phone);
+    if (!mem) return null;
+    return {
+      id: mem.id,
+      phoneNumber: mem.phoneNumber,
+      name: mem.name,
+      phoneVerified: mem.phoneVerified,
+      timezone: mem.timezone,
+      locale: mem.locale,
+      platformRole: mem.platformRole,
+    };
+  }
   const user = await prisma.user.findUnique({
     where: { phoneNumber: phone },
   });
@@ -35,17 +53,25 @@ async function findUserByPhone(phone: string): Promise<AppUser | null> {
     phoneNumber: user.phoneNumber,
     name: user.name,
     phoneVerified: user.phoneVerified,
+    timezone: user.timezone,
+    locale: user.locale,
+    platformRole:
+      user.platformRole === 'SUPER_ADMIN' || isSuperAdminPhone(user.phoneNumber)
+        ? 'SUPER_ADMIN'
+        : 'USER',
   };
 }
 
 async function createUser(phone: string): Promise<AppUser> {
-  if (hasDatabase()) {
+  if (await isDatabaseReady()) {
+    const isSuper = isSuperAdminPhone(phone);
     const user = await prisma.user.create({
       data: {
         phoneNumber: phone,
         phoneVerified: true,
         locale: 'fa',
         timezone: 'Asia/Tehran',
+        platformRole: isSuper ? 'SUPER_ADMIN' : 'USER',
       },
     });
     return {
@@ -53,18 +79,36 @@ async function createUser(phone: string): Promise<AppUser> {
       phoneNumber: user.phoneNumber,
       name: user.name,
       phoneVerified: user.phoneVerified,
+      timezone: user.timezone,
+      locale: user.locale,
+      platformRole: user.platformRole,
     };
   }
+  const mem = findOrCreateUserByPhoneInMemory(phone);
   return {
-    id: crypto.randomUUID(),
-    phoneNumber: phone,
-    phoneVerified: true,
-    name: null,
+    id: mem.id,
+    phoneNumber: mem.phoneNumber,
+    phoneVerified: mem.phoneVerified,
+    name: mem.name,
+    timezone: mem.timezone,
+    locale: mem.locale,
+    platformRole: mem.platformRole,
   };
 }
 
 async function markPhoneVerified(phone: string): Promise<AppUser | null> {
-  if (!hasDatabase()) return null;
+  if (!(await isDatabaseReady())) {
+    const mem = findOrCreateUserByPhoneInMemory(phone);
+    return {
+      id: mem.id,
+      phoneNumber: mem.phoneNumber,
+      name: mem.name,
+      phoneVerified: mem.phoneVerified,
+      timezone: mem.timezone,
+      locale: mem.locale,
+      platformRole: mem.platformRole,
+    };
+  }
   const user = await prisma.user.update({
     where: { phoneNumber: phone },
     data: { phoneVerified: true },
@@ -74,6 +118,12 @@ async function markPhoneVerified(phone: string): Promise<AppUser | null> {
     phoneNumber: user.phoneNumber,
     name: user.name,
     phoneVerified: user.phoneVerified,
+    timezone: user.timezone,
+    locale: user.locale,
+    platformRole:
+      user.platformRole === 'SUPER_ADMIN' || isSuperAdminPhone(user.phoneNumber)
+        ? 'SUPER_ADMIN'
+        : 'USER',
   };
 }
 
@@ -83,7 +133,7 @@ interface StoredOtp {
 }
 
 async function getStoredOtp(phone: string): Promise<StoredOtp | null> {
-  if (hasDatabase()) {
+  if (await isDatabaseReady()) {
     const record = await prisma.verificationToken.findFirst({
       where: { identifier: phone },
       orderBy: { createdAt: 'desc' },
@@ -96,7 +146,7 @@ async function getStoredOtp(phone: string): Promise<StoredOtp | null> {
 }
 
 async function deleteStoredOtp(phone: string) {
-  if (hasDatabase()) {
+  if (await isDatabaseReady()) {
     await prisma.verificationToken.deleteMany({ where: { identifier: phone } });
   } else {
     deleteOtp(phone);
@@ -158,12 +208,22 @@ export async function POST(req: NextRequest) {
     // Consume the challenge
     await deleteStoredOtp(phone);
 
+    // Optional referral attribution on sign-in / sign-up
+    const referralCode =
+      typeof body.referralCode === 'string' ? body.referralCode.trim() : '';
+    if (referralCode) {
+      await applyReferralCode({ userId: user.id, referralCode }).catch(() => {});
+    }
+
     // Create session
     const token = createSessionToken({
       id: user.id,
       phoneNumber: user.phoneNumber,
       name: user.name ?? undefined,
       phoneVerified: user.phoneVerified,
+      timezone: user.timezone,
+      locale: user.locale,
+      platformRole: user.platformRole,
     });
     setSessionCookie(token);
 
@@ -175,6 +235,9 @@ export async function POST(req: NextRequest) {
         phoneNumber: user.phoneNumber,
         name: user.name,
         phoneVerified: user.phoneVerified,
+        timezone: user.timezone,
+        locale: user.locale,
+        platformRole: user.platformRole,
       },
     });
   } catch (err) {
@@ -188,12 +251,12 @@ export async function POST(req: NextRequest) {
 
 async function verifyCode(code: string, hash: string): Promise<boolean> {
   // For in-memory store, token IS the plain code
-  if (!hasDatabase()) {
+  if (!(await isDatabaseReady())) {
     return code === hash;
   }
   // For database, compare hashes
   const encoder = new TextEncoder();
-  const data = encoder.encode(code + process.env.NEXTAUTH_SECRET!);
+  const data = encoder.encode(code + getAuthSecret());
   const hashBuffer = await crypto.subtle.digest('SHA-256', data);
   const hashArray = Array.from(new Uint8Array(hashBuffer));
   const computedHash = hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
