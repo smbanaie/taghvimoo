@@ -28,7 +28,7 @@ const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
 export function generateReferralCode(seed?: string): string {
   const raw = (seed || crypto.randomUUID()).replace(/[^a-zA-Z0-9]/g, '')
-  let code = ''
+  let code = 'TT'
   for (let i = 0; i < 8; i++) {
     const ch = raw.charCodeAt(i % raw.length) || i * 17 + 7
     code += ALPHABET[(ch + i * 11) % ALPHABET.length]

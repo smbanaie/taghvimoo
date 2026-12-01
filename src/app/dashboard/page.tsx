@@ -9,6 +9,7 @@ import type { SessionUser } from '@/lib/auth/session'
 type BookingRow = {
   id: string
   eventTitle: string
+  attendeeName: string
   jalaliDate: string
   timeLabel: string
   status: string
@@ -161,6 +162,7 @@ export default function DashboardPage() {
             <thead className="table-head">
               <tr>
                 <th className="px-5 py-3 text-right font-medium">رویداد</th>
+                <th className="px-5 py-3 text-right font-medium">مشتری</th>
                 <th className="px-5 py-3 text-right font-medium">تاریخ</th>
                 <th className="px-5 py-3 text-right font-medium">زمان</th>
                 <th className="px-5 py-3 text-right font-medium">وضعیت</th>
@@ -169,7 +171,7 @@ export default function DashboardPage() {
             <tbody>
               {recent.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="px-5 py-12 text-center text-sm text-slate-500">
+                  <td colSpan={5} className="px-5 py-12 text-center text-sm text-slate-500">
                     هیچ نوبتی یافت نشد.
                   </td>
                 </tr>
@@ -177,6 +179,7 @@ export default function DashboardPage() {
                 recent.map((b) => (
                   <tr key={b.id} className="table-row">
                     <td className="px-5 py-4 font-medium text-slate-900">{b.eventTitle}</td>
+                    <td className="px-5 py-4 text-slate-700">{b.attendeeName}</td>
                     <td className="px-5 py-4 text-slate-600">{toPersianDigits(b.jalaliDate)}</td>
                     <td className="px-5 py-4 text-slate-600">{toPersianDigits(b.timeLabel)}</td>
                     <td className="px-5 py-4">

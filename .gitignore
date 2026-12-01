@@ -36,6 +36,7 @@ Thumbs.db
 
 # Misc
 coverage/
+secrets/
 
 # Test artifacts
 test-results/

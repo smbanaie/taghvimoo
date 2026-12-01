@@ -95,13 +95,9 @@ export function JalaliDatePicker({
 
   const handleQuickInputChange = (raw: string) => {
     setQuickInput(raw)
-    // Support Jalali format (1405/08/06)
-    const parsedJalali = parseJalaliInput(raw)
-    if (parsedJalali) {
-      selectJalali(parsedJalali)
-      return
-    }
-    // Also support ISO YYYY-MM-DD convenience input
+
+    // ISO `YYYY-MM-DD` input first: without this, `2026-10-28` would be parsed
+    // as a Jalali date (year 2026) and silently produce the wrong day.
     const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim())
     if (isoMatch) {
       const d = new Date(
@@ -118,7 +114,15 @@ export function JalaliDatePicker({
         setViewYear(j.jy)
         setViewMonth(j.jm)
         onChange?.(d)
+        return
       }
+    }
+
+    // Otherwise support Jalali format (1405/08/06).
+    const parsedJalali = parseJalaliInput(raw)
+    // Guard against Gregorian-looking years being treated as Jalali.
+    if (parsedJalali && parsedJalali.jy >= 1200 && parsedJalali.jy <= 1600) {
+      selectJalali(parsedJalali)
     }
   }
 

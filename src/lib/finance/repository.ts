@@ -428,12 +428,14 @@ export async function getBusinessWalletBalance(businessId: string): Promise<numb
     return entries.length > 0 ? entries[entries.length - 1].balanceAfterToman : 0
   }
 
-  const last = await prisma.ledgerEntry.findFirst({
+  // Sum the append-only ledger instead of trusting the newest row: entries
+  // written in the same transaction share `createdAt`, so `orderBy` cannot
+  // deterministically pick the fee row over the credit row.
+  const aggregate = await prisma.ledgerEntry.aggregate({
     where: { businessId },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    select: { balanceAfterToman: true },
+    _sum: { amountToman: true },
   })
-  return last?.balanceAfterToman ?? 0
+  return aggregate._sum.amountToman ?? 0
 }
 
 export async function getBusinessFinanceSummary(businessId: string, userId: string) {
@@ -499,7 +501,7 @@ export async function getBusinessFinanceSummary(businessId: string, userId: stri
     }),
   ])
 
-  const balanceToman = ledgerRows[0]?.balanceAfterToman ?? 0
+  const balanceToman = ledgerRows.reduce((acc, row) => acc + row.amountToman, 0)
   const verifiedTx = transactionsRows.filter((t) => t.status === 'VERIFIED')
   const onlineRevenueToman = verifiedTx
     .filter((t) => t.gateway !== 'CASH')

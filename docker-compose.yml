@@ -2,8 +2,8 @@ services:
   db:
     image: docker.arvancloud.ir/postgres:18-alpine
     environment:
-      POSTGRES_DB: timetable
-      POSTGRES_USER: timetable
+      POSTGRES_DB: time_table
+      POSTGRES_USER: postgres
       POSTGRES_PASSWORD_FILE: /run/secrets/db_password
     ports:
       # Exposed for local `npm run dev` (see DATABASE_URL in .env)
@@ -13,7 +13,7 @@ services:
       # so the persistent volume must cover the parent directory.
       - db_data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U timetable -d timetable"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d time_table"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -23,26 +23,23 @@ services:
   app:
     build: .
     depends_on:
-      - db
+      db:
+        condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://timetable:${DB_PASSWORD}@db:5432/timetable
-      NEXTAUTH_SECRET_FILE: /run/secrets/nextauth_secret
-      SMS_PROVIDER: kavenegar
-      SMS_API_KEY_FILE: /run/secrets/sms_api_key
-    secrets:
-      - db_password
-      - nextauth_secret
-      - sms_api_key
+      # Must match the db service above and the DATABASE_URL in .env for
+      # host-side `npm run dev`. `npm run db:up` creates the secret file.
+      DATABASE_URL: postgresql://postgres:${DB_PASSWORD:-postgres}@db:5432/time_table?schema=public
+      # The app reads plain env vars, not `*_FILE` secrets, so inject values
+      # from the host env / orchestrator here rather than mounting files.
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-dev-only-insecure-secret-change-me}
+      SMS_PROVIDER: ${SMS_PROVIDER:-console}
+      SMS_API_KEY: ${SMS_API_KEY:-}
     ports:
       - "3000:3000"
 
 secrets:
   db_password:
     file: ./secrets/db_password.txt
-  nextauth_secret:
-    file: ./secrets/nextauth_secret.txt
-  sms_api_key:
-    file: ./secrets/sms_api_key.txt
 
 volumes:
   db_data:

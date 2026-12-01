@@ -9,6 +9,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "db:seed": "tsx prisma/seed.ts",
+    "db:up": "node scripts/dev-secrets.mjs && docker compose up -d db",
+    "db:down": "docker compose down",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:report": "playwright show-report"
@@ -42,6 +45,7 @@
     "tailwindcss": "3.4.7",
     "ts-interface-checker": "^1.0.2",
     "tsconfig-paths": "^4.2.0",
+    "tsx": "^4.23.15",
     "typescript": "5.5.4"
   }
 }

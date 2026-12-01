@@ -26,7 +26,7 @@ test.describe('Phase P1 — Multi-Tenant Scheduling, Intake, Approvals & Marketp
     await page.goto('/private-exec-coaching')
     await expect(page.locator('[data-testid="public-booking-page"]')).toBeVisible()
     await expect(page.locator('[data-testid="business-header-banner"]')).toContainText(
-      'کوچینگ خصوصی',
+      'مشاوره خصوصی',
     )
   })
 

@@ -117,22 +117,25 @@ export async function GET(
     if (normalized === 'demo') {
       const customServices = await listServicesForHost(DEMO_HOST_ID)
       const activeServices = customServices.filter((s) => s.isActive)
-      const services =
-        activeServices.length > 0
-          ? activeServices.map((s) => ({
-              id: normalizePublicId(s.id),
-              title: s.title,
-              titleFa: s.titleFa,
-              description: s.description,
-              durationMinutes: s.duration,
-              capacity: s.capacity,
-              priceToman: s.priceToman,
-              priceLabel: formatTomanLabel(s.priceToman),
-              requiresApproval: s.requiresApproval,
-              staffMemberIds: [] as string[],
-              intakeFields: [],
-            }))
-          : DEFAULT_EVENT_TYPES.map((e) => ({
+      const customPublic = activeServices.map((s) => ({
+        id: normalizePublicId(s.id),
+        title: s.title,
+        titleFa: s.titleFa,
+        description: s.description,
+        durationMinutes: s.duration,
+        capacity: s.capacity,
+        priceToman: s.priceToman,
+        priceLabel: formatTomanLabel(s.priceToman),
+        requiresApproval: s.requiresApproval,
+        staffMemberIds: [] as string[],
+        intakeFields: [],
+      }))
+      // Always expose the full demo catalog, even when the database only has a
+      // subset of the catalog rows (e.g. `consultation` but not `followup`).
+      const services = [
+        ...DEFAULT_EVENT_TYPES.map(
+          (e) =>
+            customPublic.find((s) => s.id === e.id) ?? {
               id: e.id,
               title: e.title,
               titleFa: e.titleFa,
@@ -144,7 +147,12 @@ export async function GET(
               requiresApproval: false,
               staffMemberIds: [] as string[],
               intakeFields: [],
-            }))
+            },
+        ),
+        ...customPublic.filter(
+          (s) => !DEFAULT_EVENT_TYPES.some((e) => e.id === s.id),
+        ),
+      ]
 
       return NextResponse.json({
         host: {
