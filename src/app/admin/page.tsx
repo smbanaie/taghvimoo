@@ -2,7 +2,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Eye, EyeOff, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { CalendarRange, Download, Eye, EyeOff, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { fetchCurrentSession } from '@/lib/auth/session-client'
 import type { SessionUser } from '@/lib/auth/session'
@@ -26,6 +26,37 @@ interface AdminPayout {
   status: string
 }
 
+interface PlatformMonthlyReport {
+  months: Array<{
+    monthKey: string
+    monthLabelFa: string
+    newUsersCount: number
+    newBusinessesCount: number
+    newMembershipsCount: number
+    totalBookings: number
+    confirmedBookings: number
+    cancelledOrRejectedBookings: number
+    cancellationRatePct: number
+    grossRevenueToman: number
+    netRevenueToman: number
+    platformFee1PctToman: number
+  }>
+  totals: {
+    newUsersCount: number
+    newBusinessesCount: number
+    newMembershipsCount: number
+    totalBookings: number
+    confirmedBookings: number
+    cancelledOrRejectedBookings: number
+    cancellationRatePct: number
+    grossRevenueToman: number
+    netRevenueToman: number
+    platformFee1PctToman: number
+    totalRegisteredUsers: number
+    totalRegisteredBusinesses: number
+  }
+}
+
 export default function SuperAdminPage() {
   const [session, setSession] = useState<SessionUser | null>(null)
   const [businesses, setBusinesses] = useState<AdminBusiness[]>([])
@@ -44,14 +75,16 @@ export default function SuperAdminPage() {
     totalBranches: 0,
     totalStaff: 0,
   })
+  const [monthlyReport, setMonthlyReport] = useState<PlatformMonthlyReport | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   const loadAdminData = useCallback(async () => {
     try {
-      const [res, payRes] = await Promise.all([
+      const [res, payRes, repRes] = await Promise.all([
         fetch('/api/v1/admin/businesses', { credentials: 'include' }),
         fetch('/api/v1/admin/payouts', { credentials: 'include' }),
+        fetch('/api/v1/admin/reports/monthly?months=6', { credentials: 'include' }),
       ])
       const data = await res.json()
       if (!res.ok) {
@@ -64,6 +97,10 @@ export default function SuperAdminPage() {
         const payData = await payRes.json()
         setPayouts(Array.isArray(payData.payouts) ? payData.payouts : [])
         if (payData.metrics) setFinanceMetrics(payData.metrics)
+      }
+      if (repRes.ok) {
+        const repData = await repRes.json()
+        setMonthlyReport(repData)
       }
       setError(null)
     } catch {
@@ -384,6 +421,122 @@ export default function SuperAdminPage() {
                   </tbody>
                 </table>
               </div>
+
+              {monthlyReport && (
+                <div className="space-y-4 pt-2" data-testid="admin-monthly-report-section">
+                  <div className="table-shell overflow-x-auto">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+                      <div>
+                        <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                          <CalendarRange className="h-4 w-4 text-primary" aria-hidden />
+                          {fa.monthlyReports.platformTitle}
+                        </h2>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {fa.monthlyReports.platformSubtitle}
+                        </p>
+                      </div>
+                      <a
+                        href="/api/v1/admin/reports/monthly?months=6&format=csv"
+                        className="inline-flex h-9 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        data-testid="admin-export-monthly-csv"
+                      >
+                        <Download className="h-3.5 w-3.5 text-primary" aria-hidden />
+                        {fa.monthlyReports.exportCsv}
+                      </a>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 border-b border-slate-100 bg-slate-50/50 p-4 md:grid-cols-4">
+                      <div>
+                        <p className="text-[11px] text-slate-500">کل کاربران ثبت‌نام‌شده</p>
+                        <p className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
+                          {toPersianDigits(String(monthlyReport.totals.totalRegisteredUsers))}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500">کسب‌وکارهای ثبت‌شده</p>
+                        <p className="mt-1 text-lg font-bold text-primary tabular-nums">
+                          {toPersianDigits(String(monthlyReport.totals.totalRegisteredBusinesses))}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500">نرخ لغو کل دوره</p>
+                        <p className="mt-1 text-lg font-bold text-red-700 tabular-nums">
+                          {toPersianDigits(String(monthlyReport.totals.cancellationRatePct))}٪
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500">درآمد خالص ۶ ماه</p>
+                        <p className="mt-1 text-lg font-bold text-emerald-700 tabular-nums">
+                          {toPersianDigits(
+                            new Intl.NumberFormat('en-US').format(
+                              monthlyReport.totals.netRevenueToman,
+                            ),
+                          )}{' '}
+                          تومان
+                        </p>
+                      </div>
+                    </div>
+
+                    <table className="w-full">
+                      <thead className="table-head">
+                        <tr>
+                          <th className="px-4 py-3 text-right font-medium">ماه شمسی</th>
+                          <th className="px-4 py-3 text-right font-medium">ثبت‌نام کاربر</th>
+                          <th className="px-4 py-3 text-right font-medium">ثبت‌نام کسب‌وکار</th>
+                          <th className="px-4 py-3 text-right font-medium">عضویت جدید</th>
+                          <th className="px-4 py-3 text-right font-medium">کل / تاییدشده</th>
+                          <th className="px-4 py-3 text-right font-medium">لغو و رد (نرخ)</th>
+                          <th className="px-4 py-3 text-right font-medium">درآمد خالص</th>
+                          <th className="px-4 py-3 text-right font-medium">کارمزد ۱٪</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {monthlyReport.months
+                          .slice()
+                          .reverse()
+                          .map((m) => (
+                            <tr key={m.monthKey} className="table-row">
+                              <td className="whitespace-nowrap px-4 py-3 text-xs font-semibold text-slate-900">
+                                {m.monthLabelFa}
+                              </td>
+                              <td className="px-4 py-3 text-xs font-semibold text-primary tabular-nums">
+                                {toPersianDigits(String(m.newUsersCount))}
+                              </td>
+                              <td className="px-4 py-3 text-xs font-semibold text-slate-800 tabular-nums">
+                                {toPersianDigits(String(m.newBusinessesCount))}
+                              </td>
+                              <td className="px-4 py-3 text-xs text-slate-700 tabular-nums">
+                                {toPersianDigits(String(m.newMembershipsCount))}
+                              </td>
+                              <td className="px-4 py-3 text-xs text-slate-700 tabular-nums">
+                                {toPersianDigits(String(m.totalBookings))} ·{' '}
+                                <span className="text-emerald-700">
+                                  {toPersianDigits(String(m.confirmedBookings))}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 text-xs text-red-700 tabular-nums">
+                                {toPersianDigits(String(m.cancelledOrRejectedBookings))} (
+                                {toPersianDigits(String(m.cancellationRatePct))}٪)
+                              </td>
+                              <td className="px-4 py-3 text-xs font-bold text-emerald-700 tabular-nums">
+                                {toPersianDigits(
+                                  new Intl.NumberFormat('en-US').format(m.netRevenueToman),
+                                )}{' '}
+                                تومان
+                              </td>
+                              <td className="px-4 py-3 text-xs font-semibold text-amber-700 tabular-nums">
+                                {toPersianDigits(
+                                  new Intl.NumberFormat('en-US').format(m.platformFee1PctToman),
+                                )}{' '}
+                                تومان
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </div>
           </>
         )}

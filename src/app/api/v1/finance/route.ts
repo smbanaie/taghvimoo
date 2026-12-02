@@ -6,6 +6,7 @@ import {
   createPayoutRequest,
   getBusinessFinanceSummary,
 } from '@/lib/finance/repository'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
 
 const payoutSchema = z.object({
   businessId: z.string().trim().min(1),
@@ -56,6 +57,24 @@ export async function POST(req: NextRequest) {
 
   if (result.error) {
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
+  }
+
+  if (result.payout) {
+    await recordBusinessAuditLog({
+      businessId: parsed.data.businessId,
+      actorUserId: session.id,
+      actorName: session.name ?? null,
+      actorPhone: session.phoneNumber,
+      action: 'PAYOUT_REQUESTED',
+      entityType: 'PAYOUT',
+      entityId: result.payout.id,
+      summaryFa: `ثبت درخواست تسویه شبا به مبلغ ${result.payout.amountToman} تومان`,
+      metadata: {
+        amountToman: result.payout.amountToman,
+        shebaPrefix: result.payout.shebaNumber.slice(0, 8),
+      },
+      ipAddress: extractRequestIp(req),
+    })
   }
 
   return NextResponse.json({ success: true, payout: result.payout }, { status: 201 })

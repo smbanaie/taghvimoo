@@ -8,6 +8,8 @@ import {
   deleteAvailabilityForHost,
   updateAvailabilityForHost,
 } from '@/lib/availability/repository'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { listBusinessIdsForUser } from '@/lib/tenants/repository'
 
 function unauthorized() {
   return NextResponse.json(
@@ -86,6 +88,26 @@ export async function PATCH(
       )
     }
 
+    const bizIds = await listBusinessIdsForUser(session.id, [
+      'OWNER',
+      'ADMIN',
+      'BRANCH_MANAGER',
+    ])
+    for (const bizId of bizIds) {
+      await recordBusinessAuditLog({
+        businessId: bizId,
+        actorUserId: session.id,
+        actorName: session.name ?? null,
+        actorPhone: session.phoneNumber,
+        action: 'AVAILABILITY_UPDATED',
+        entityType: 'AVAILABILITY',
+        entityId: params.id,
+        summaryFa: 'ویرایش بازهٔ ساعت کاری',
+        metadata: { updatedFields: Object.keys(patch) },
+        ipAddress: extractRequestIp(req),
+      })
+    }
+
     return NextResponse.json({ success: true, availability: updated })
   } catch (err) {
     console.error('update-availability error:', err)
@@ -97,7 +119,7 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: { id: string } },
 ) {
   const session = getSession()
@@ -111,6 +133,26 @@ export async function DELETE(
         { status: 404 },
       )
     }
+
+    const bizIds = await listBusinessIdsForUser(session.id, [
+      'OWNER',
+      'ADMIN',
+      'BRANCH_MANAGER',
+    ])
+    for (const bizId of bizIds) {
+      await recordBusinessAuditLog({
+        businessId: bizId,
+        actorUserId: session.id,
+        actorName: session.name ?? null,
+        actorPhone: session.phoneNumber,
+        action: 'AVAILABILITY_UPDATED',
+        entityType: 'AVAILABILITY',
+        entityId: params.id,
+        summaryFa: 'حذف بازهٔ ساعت کاری',
+        ipAddress: extractRequestIp(req),
+      })
+    }
+
     return NextResponse.json({ success: true })
   } catch (err) {
     console.error('delete-availability error:', err)

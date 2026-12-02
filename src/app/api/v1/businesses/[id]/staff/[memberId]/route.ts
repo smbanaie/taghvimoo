@@ -8,6 +8,7 @@ import {
   requireBusinessRole,
   updateStaffMemberInBusiness,
 } from '@/lib/tenants/repository'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
 
 const patchStaffSchema = z.object({
   displayName: z.string().trim().min(2).max(120).optional(),
@@ -51,6 +52,19 @@ export async function PATCH(
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
   }
 
+  await recordBusinessAuditLog({
+    businessId: params.id,
+    actorUserId: session.id,
+    actorName: session.name ?? null,
+    actorPhone: session.phoneNumber,
+    action: 'STAFF_UPDATED',
+    entityType: 'STAFF',
+    entityId: params.memberId,
+    summaryFa: `بروزرسانی اطلاعات همکار «${result.member?.displayName || params.memberId}»`,
+    metadata: { updatedFields: Object.keys(parsed.data) },
+    ipAddress: extractRequestIp(req),
+  })
+
   return NextResponse.json({ success: true, member: result.member })
 }
 
@@ -86,6 +100,20 @@ export async function PUT(
     businessId: params.id,
     memberId: params.memberId,
     rules: parsed.data.rules,
+  })
+
+  await recordBusinessAuditLog({
+    businessId: params.id,
+    actorUserId: session.id,
+    actorName: session.name ?? null,
+    actorPhone: session.phoneNumber,
+    actorRole: actor.role,
+    action: 'STAFF_AVAILABILITY_UPDATED',
+    entityType: 'AVAILABILITY',
+    entityId: params.memberId,
+    summaryFa: `بروزرسانی برنامهٔ ساعت کاری همکار (${rules.length} بازه)`,
+    metadata: { memberId: params.memberId, rulesCount: rules.length },
+    ipAddress: extractRequestIp(req),
   })
 
   return NextResponse.json({ success: true, availability: rules })

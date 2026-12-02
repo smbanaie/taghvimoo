@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { getSessionFromRequest } from '@/lib/auth/session'
 import { deleteClientNote, updateClientNote } from '@/lib/notes/repository'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
 
 const checklistItemSchema = z.object({
   id: z.string().trim().max(80).optional(),
@@ -69,6 +70,20 @@ export async function PATCH(
   if (result.error) {
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
   }
+
+  await recordBusinessAuditLog({
+    businessId,
+    actorUserId: session.id,
+    actorName: session.name ?? null,
+    actorPhone: session.phoneNumber,
+    action: 'NOTE_UPDATED',
+    entityType: 'CLIENT_NOTE',
+    entityId: params.id,
+    summaryFa: 'ویرایش یادداشت پروندهٔ مشتری',
+    metadata: { visibility: result.note?.visibility ?? rest.visibility ?? null },
+    ipAddress: extractRequestIp(req),
+  })
+
   return NextResponse.json({ success: true, note: result.note })
 }
 
@@ -97,5 +112,18 @@ export async function DELETE(
   if (result.error) {
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
   }
+
+  await recordBusinessAuditLog({
+    businessId,
+    actorUserId: session.id,
+    actorName: session.name ?? null,
+    actorPhone: session.phoneNumber,
+    action: 'NOTE_DELETED',
+    entityType: 'CLIENT_NOTE',
+    entityId: params.id,
+    summaryFa: 'حذف یادداشت پروندهٔ مشتری',
+    ipAddress: extractRequestIp(req),
+  })
+
   return NextResponse.json({ success: true })
 }

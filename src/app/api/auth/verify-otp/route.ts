@@ -4,7 +4,14 @@
 // Verifies OTP and creates a session.
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { createSessionToken, isSuperAdminPhone, setSessionCookie } from '@/lib/auth/session';
+import {
+  ACCESS_TOKEN_TTL_SECONDS,
+  createAccessToken,
+  createSessionToken,
+  isSuperAdminPhone,
+  setSessionCookie,
+} from '@/lib/auth/session';
+import { issueRefreshToken } from '@/lib/auth/refresh-tokens';
 import { normalizeDigits } from '@/lib/jalali/adapter';
 import { getOtp, deleteOtp } from '@/lib/auth/otp-store';
 import { getAuthSecret } from '@/lib/auth/secret';
@@ -215,8 +222,7 @@ export async function POST(req: NextRequest) {
       await applyReferralCode({ userId: user.id, referralCode }).catch(() => {});
     }
 
-    // Create session
-    const token = createSessionToken({
+    const sessionUser = {
       id: user.id,
       phoneNumber: user.phoneNumber,
       name: user.name ?? undefined,
@@ -224,22 +230,62 @@ export async function POST(req: NextRequest) {
       timezone: user.timezone,
       locale: user.locale,
       platformRole: user.platformRole,
-    });
-    setSessionCookie(token);
+    };
 
-    return NextResponse.json({
-      success: true,
-      message: 'ورود با موفقیت انجام شد.',
-      user: {
-        id: user.id,
-        phoneNumber: user.phoneNumber,
-        name: user.name,
-        phoneVerified: user.phoneVerified,
-        timezone: user.timezone,
-        locale: user.locale,
-        platformRole: user.platformRole,
+    const wantsMobileTokens =
+      body.clientType === 'MOBILE' ||
+      body.issueTokens === true ||
+      req.headers.get('x-client-type')?.toLowerCase() === 'mobile';
+
+    // Always set HttpOnly cookie for Web callers; skip cookie when explicit MOBILE client logs in
+    if (body.clientType !== 'MOBILE') {
+      const token = createSessionToken(sessionUser);
+      setSessionCookie(token);
+    }
+
+    let mobileTokens:
+      | {
+          tokenType: 'Bearer';
+          accessToken: string;
+          accessTokenExpiresIn: number;
+          refreshToken: string;
+          refreshTokenExpiresAt: string;
+        }
+      | undefined;
+
+    if (wantsMobileTokens) {
+      const accessToken = createAccessToken(sessionUser);
+      const issuedRefresh = await issueRefreshToken({
+        userId: user.id,
+        deviceInfo: typeof body.deviceInfo === 'string' ? body.deviceInfo : null,
+        fcmToken: typeof body.fcmToken === 'string' ? body.fcmToken : null,
+      });
+      mobileTokens = {
+        tokenType: 'Bearer',
+        accessToken,
+        accessTokenExpiresIn: ACCESS_TOKEN_TTL_SECONDS,
+        refreshToken: issuedRefresh.refreshToken,
+        refreshTokenExpiresAt: issuedRefresh.expiresAt.toISOString(),
+      };
+    }
+
+    return NextResponse.json(
+      {
+        success: true,
+        message: 'ورود با موفقیت انجام شد.',
+        user: {
+          id: user.id,
+          phoneNumber: user.phoneNumber,
+          name: user.name,
+          phoneVerified: user.phoneVerified,
+          timezone: user.timezone,
+          locale: user.locale,
+          platformRole: user.platformRole,
+        },
+        ...(mobileTokens ?? {}),
       },
-    });
+      { headers: { 'Cache-Control': 'no-store' } },
+    );
   } catch (err) {
     console.error('verify-otp error:', err);
     return NextResponse.json(

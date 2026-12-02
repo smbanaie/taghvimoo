@@ -8,6 +8,8 @@ import {
   createAvailabilityForHost,
   listAvailabilityForHost,
 } from '@/lib/availability/repository'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { listBusinessIdsForUser } from '@/lib/tenants/repository'
 
 export async function GET() {
   const session = getSession()
@@ -78,6 +80,26 @@ export async function POST(req: NextRequest) {
       startTime,
       endTime,
     })
+
+    const bizIds = await listBusinessIdsForUser(session.id, [
+      'OWNER',
+      'ADMIN',
+      'BRANCH_MANAGER',
+    ])
+    for (const bizId of bizIds) {
+      await recordBusinessAuditLog({
+        businessId: bizId,
+        actorUserId: session.id,
+        actorName: session.name ?? null,
+        actorPhone: session.phoneNumber,
+        action: 'AVAILABILITY_UPDATED',
+        entityType: 'AVAILABILITY',
+        entityId: created.id,
+        summaryFa: `افزودن بازهٔ کاری (${startTime} تا ${endTime})`,
+        metadata: { weekday, startTime, endTime },
+        ipAddress: extractRequestIp(req),
+      })
+    }
 
     return NextResponse.json({ success: true, availability: created })
   } catch (err) {

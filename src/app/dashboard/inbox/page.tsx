@@ -3,7 +3,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Inbox, Search } from 'lucide-react'
+import { History, Inbox, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ChatThreadPanel } from '@/components/chat/thread-panel'
 import { toPersianDigits } from '@/lib/jalali/adapter'
@@ -94,7 +94,15 @@ export default function InboxPage() {
           <h1 className="mt-2 text-2xl font-bold text-slate-900">{fa.chat.title}</h1>
           <p className="mt-1 max-w-2xl text-sm text-slate-500">{fa.chat.subtitle}</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <a
+            href="/dashboard/audit-logs"
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+            data-testid="inbox-to-audit-logs"
+          >
+            <History className="h-4 w-4 text-primary" aria-hidden />
+            {fa.auditLogs.nav}
+          </a>
           <span
             className="inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary"
             data-testid="inbox-total-unread"

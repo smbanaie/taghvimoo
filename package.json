@@ -12,6 +12,12 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:up": "node scripts/dev-secrets.mjs && docker compose up -d db",
     "db:down": "docker compose down",
+    "db:migrate:deploy": "npx prisma migrate deploy",
+    "db:test:sync": "node scripts/sync-sqlite-schema.mjs",
+    "db:test:generate": "node scripts/sync-sqlite-schema.mjs && npx prisma generate --schema=prisma/schema.test.prisma",
+    "db:test:push": "node scripts/sync-sqlite-schema.mjs && TEST_DATABASE_URL=${TEST_DATABASE_URL:-file:./test.db} npx prisma db push --schema=prisma/schema.test.prisma --force-reset --accept-data-loss && npx prisma generate --schema=prisma/schema.test.prisma",
+    "db:prod:up": "docker compose -f docker-compose.prod.yml up -d --build",
+    "db:prod:migrate": "docker compose -f docker-compose.prod.yml run --rm migrate",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:report": "playwright show-report"

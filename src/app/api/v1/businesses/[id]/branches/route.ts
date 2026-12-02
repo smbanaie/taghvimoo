@@ -7,6 +7,7 @@ import {
   listBranchesForBusiness,
   requireBusinessRole,
 } from '@/lib/tenants/repository'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
 
 const createBranchSchema = z.object({
   name: z.string().trim().min(2, 'نام شعبه الزامی است.').max(120),
@@ -57,6 +58,19 @@ export async function POST(
   if (result.error) {
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
   }
+
+  await recordBusinessAuditLog({
+    businessId: params.id,
+    actorUserId: session.id,
+    actorName: session.name ?? null,
+    actorPhone: session.phoneNumber,
+    action: 'BRANCH_CREATED',
+    entityType: 'BRANCH',
+    entityId: result.branch?.id ?? null,
+    summaryFa: `افزودن شعبهٔ «${parsed.data.name}» در شهر ${parsed.data.city}`,
+    metadata: { city: parsed.data.city, neighborhood: parsed.data.neighborhood ?? null },
+    ipAddress: extractRequestIp(req),
+  })
 
   return NextResponse.json({ success: true, branch: result.branch }, { status: 201 })
 }

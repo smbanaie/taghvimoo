@@ -4,8 +4,9 @@
 - **P0 (Critical Foundation & Bugfixes):** Fix production blockers, wire real DB persistence, fix auth/CSRF, fix silent-pass tests, implement core multi-tenant & true Jalali foundation.
 - **P1 (Core Business & Customer MVP):** Multi-branch/multi-staff scheduling, custom/preset headers, public/private visibility, custom intake forms, approval workflows, reschedule, marketplace landing & search.
 - **P2 (Monetization, Gyms & Growth):** Online + Cash payments, 1% platform fee ledger & payouts, Gym monthly/session memberships, coupons/discounts, referral system, business/staff reports.
-- **P3 (Communication, Notes & Mobile Apps):** Private consultant/owner notes & client dossiers, in-app chat inbox, multi-channel notification engine (`نوتیف چنل`), React Native Android & iOS apps.
+- **P3 (Communication, Notes & Mobile SDK):** Private consultant/owner notes & client dossiers, in-app chat inbox, multi-channel notification engine (`نوتیف چنل`), rotating refresh-token auth & shared typed API client (`packages/api-client`).
 - **P4 (Omnichannel Bots & Scale):** Telegram Bot + Mini App, Instagram DM booking bot, Redis distributed rate limit/pub-sub, performance & load hardening.
+- **P5 (Native Mobile Apps):** React Native Android & iOS customer and provider applications (`apps/mobile`) powered by `@time-table/api-client`.
 
 ---
 
@@ -48,19 +49,20 @@
 | **P2-3** ✅ | Gym / Club Monthly & Per-Session Memberships | `/dashboard/memberships`, `/api/v1/memberships/*`, class capacity | Gyms sell monthly/quarterly/session-pack passes and per-session classes; booking deducts credits and restores on cancellation. |
 | **P2-4** ✅ | Discount / Coupon Engine | `/dashboard/coupons`, `/api/v1/coupons/*` | Businesses create `%` or fixed Toman promo codes with usage/date limits; applied cleanly at checkout before 1% fee calculation. |
 | **P2-5** ✅ | Referral Program (`معرفی دوستان`) | `/dashboard/referrals`, `/api/v1/referrals` | Unique referral code + Telegram/WhatsApp/X share; grants wallet bonus rewards on referred user's first verified payment. |
-| **P2-6** ✅ | Business & Per-Staff Analytics & Reporting | `/dashboard/reports`, `/api/v1/reports` | Interactive Jalali-range reports per branch, staff member, and service (bookings, revenue, cash/online, 1% fees, UTF-8 CSV export). |
+| **P2-6** ✅ | Business, Per-Staff & Monthly Management Reports | `/dashboard/reports`, `/admin`, `/api/v1/reports/monthly`, `/api/v1/admin/reports/monthly` | Jalali-range branch/staff reports + monthly executive reports covering registrations/signups, cancellations & rates, revenue splits, payouts, 1% fees, and CSV export. |
 
 ---
 
-## Phase P3 — Private Notes, In-App Chat, Notification Channels & Mobile
+## Phase P3 — Private Notes, In-App Chat, Audit Trail, DB Infra & Mobile SDK
 
 | ID | Task | Details & Files | Acceptance Criteria |
 |---|---|---|---|
 | **P3-1** ✅ | Private Consultant / Business Notes & Client Dossiers | `/dashboard/notes`, `/dashboard/clients/[id]`, `/api/v1/notes`, `/api/v1/clients`, `src/lib/notes/*`, `ADR/0008` | Staff/owners write rich private notes, checklists, tags, attachments per client/booking (`AUTHOR_ONLY` or `BUSINESS_STAFF`); strictly hidden from customers. |
 | **P3-2** ✅ | In-App Chat & Unified Inbox | `/dashboard/inbox`, `/account/inbox`, `/api/v1/chat/threads/*`, `src/lib/chat/*`, `ADR/0009` | Real-time customer ↔ business/staff chat linked to bookings; unread counters and quick booking cards. |
 | **P3-3** ✅ | Multi-Channel Notification Router (`نوتیف چنل`) & Outbox | `NotificationOutbox` worker + `/settings/notifications` | Transactional outbox dispatches to SMS, In-App, Push (FCM/APNs), and Telegram based on user/business preferences. |
-| **P3-4** | Mobile Auth & Shared API SDK | `/api/v1/auth/refresh`, `packages/api-client` | Rotating JWT refresh tokens + OpenAPI/Zod typed SDK ready for React Native consumption. |
-| **P3-5** | React Native Mobile App (Android & iOS) | `apps/mobile` (RTL, Vazirmatn, Jalali picker, Push) | Customer mode (search, book, pay, chat, gym passes, referrals) + Provider mode (schedule, approvals, notes, chat) tested on iOS & Android. |
+| **P3-4** ✅ | Mobile Auth & Shared API SDK | `/api/v1/auth/refresh`, `src/lib/auth/refresh-tokens.ts`, `packages/api-client`, `ADR/0011` | Rotating JWT refresh tokens (HMAC-SHA256 hashed, single-use rotation, reuse detection) + shared typed SDK ready for React Native & bots. |
+| **P3-5** ✅ | Business Admin Audit Log (`گزارش فعالیت‌های کسب‌وکار`) | `BusinessAuditLog`, `/dashboard/audit-logs`, `/api/v1/audit-logs`, `src/lib/audit/*` | Every owner/admin/manager/staff mutation logged with actor, role, IP, Jalali timestamp; RBAC-protected and linked directly beside Inbox (`صندوق پیام`). |
+| **P3-6** ✅ | Dual-DB (SQLite Tests + PG18 Prod Compose) & `DATABASE-DESIGN.md` | `docker-compose.prod.yml`, `Dockerfile`, `scripts/sync-sqlite-schema.mjs`, `DATABASE-DESIGN.md`, `ADR/0012` | SQLite test schema & client for fast isolated testing; PostgreSQL 18 production Docker Compose with `prisma migrate deploy`; `AGENTS.md` mandates `DATABASE-DESIGN.md` sync. |
 
 ---
 
@@ -71,3 +73,11 @@
 | **P4-1** | Telegram Bot & Telegram Mini App | `/api/v1/bots/telegram/webhook`, Mini App views | Users discover/book via Telegram; hosts receive instant approval alerts with inline Confirm/Reject buttons. |
 | **P4-2** | Instagram DM Booking Bot | `/api/v1/bots/instagram/webhook` | Conversational Instagram DM flow + bio deep-link attribution (`sourceChannel = INSTAGRAM`). |
 | **P4-3** | Distributed Rate Limiting, Load & Concurrency Testing | Redis rate limiter, k6 / Vitest concurrency suite | Zero double bookings under 100 concurrent slot requests; distributed rate limiting active; launch checklist 100% green. |
+
+---
+
+## Phase P5 — React Native Mobile Apps (Android & iOS)
+
+| ID | Task | Details & Files | Acceptance Criteria |
+|---|---|---|---|
+| **P5-1** | React Native Mobile App (Android & iOS) | `apps/mobile` (RTL, Vazirmatn, Jalali picker, SecureStore, Push, `@time-table/api-client`) | Customer mode (search, book, pay, chat, gym passes, referrals) + Provider mode (schedule, approvals, notes, chat) tested on iOS & Android. |

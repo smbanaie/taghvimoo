@@ -15,6 +15,7 @@ import {
 } from '@/lib/bookings/store'
 import { notifyBookingRescheduled } from '@/lib/notifications/booking-events'
 import { requireBusinessRole } from '@/lib/tenants/repository'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
 
 const schema = z.object({
   decision: z.enum(['APPROVE', 'DECLINE']),
@@ -78,6 +79,20 @@ export async function PATCH(
         where: { id: params.id },
         data: { status: 'DECLINED' },
       })
+      if (reqRow.booking.businessId) {
+        await recordBusinessAuditLog({
+          businessId: reqRow.booking.businessId,
+          actorUserId: session.id,
+          actorName: session.name ?? null,
+          actorPhone: session.phoneNumber,
+          action: 'RESCHEDULE_DECLINED',
+          entityType: 'RESCHEDULE_REQUEST',
+          entityId: params.id,
+          summaryFa: `رد درخواست جابه‌جایی زمان نوبت «${reqRow.booking.attendeeName}»`,
+          metadata: { bookingId: reqRow.bookingId },
+          ipAddress: extractRequestIp(req),
+        })
+      }
       return NextResponse.json({ success: true, status: 'DECLINED' })
     }
 
@@ -134,6 +149,21 @@ export async function PATCH(
       previousTimeLabel: timeLabel(reqRow.booking.startTime),
     })
 
+    if (reqRow.booking.businessId) {
+      await recordBusinessAuditLog({
+        businessId: reqRow.booking.businessId,
+        actorUserId: session.id,
+        actorName: session.name ?? null,
+        actorPhone: session.phoneNumber,
+        action: 'RESCHEDULE_APPROVED',
+        entityType: 'RESCHEDULE_REQUEST',
+        entityId: params.id,
+        summaryFa: `تایید درخواست جابه‌جایی زمان نوبت «${reqRow.booking.attendeeName}» به ${nextJalali}`,
+        metadata: { bookingId: reqRow.bookingId, nextJalaliDate: nextJalali },
+        ipAddress: extractRequestIp(req),
+      })
+    }
+
     return NextResponse.json({ success: true, status: 'APPROVED' })
   }
 
@@ -165,6 +195,20 @@ export async function PATCH(
 
   if (decision === 'DECLINE') {
     updateRescheduleRequestInMemory(params.id, { status: 'DECLINED' })
+    if (booking.businessId) {
+      await recordBusinessAuditLog({
+        businessId: booking.businessId,
+        actorUserId: session.id,
+        actorName: session.name ?? null,
+        actorPhone: session.phoneNumber,
+        action: 'RESCHEDULE_DECLINED',
+        entityType: 'RESCHEDULE_REQUEST',
+        entityId: params.id,
+        summaryFa: `رد درخواست جابه‌جایی زمان نوبت «${booking.attendeeName}»`,
+        metadata: { bookingId: booking.id },
+        ipAddress: extractRequestIp(req),
+      })
+    }
     return NextResponse.json({ success: true, status: 'DECLINED' })
   }
 
@@ -197,6 +241,21 @@ export async function PATCH(
     },
     true,
   )
+
+  if (booking.businessId) {
+    await recordBusinessAuditLog({
+      businessId: booking.businessId,
+      actorUserId: session.id,
+      actorName: session.name ?? null,
+      actorPhone: session.phoneNumber,
+      action: 'RESCHEDULE_APPROVED',
+      entityType: 'RESCHEDULE_REQUEST',
+      entityId: params.id,
+      summaryFa: `تایید درخواست جابه‌جایی زمان نوبت «${booking.attendeeName}» به ${nextJalali}`,
+      metadata: { bookingId: booking.id, nextJalaliDate: nextJalali },
+      ipAddress: extractRequestIp(req),
+    })
+  }
 
   return NextResponse.json({ success: true, status: 'APPROVED' })
 }

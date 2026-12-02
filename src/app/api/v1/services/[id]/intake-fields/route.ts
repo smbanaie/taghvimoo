@@ -8,6 +8,7 @@ import {
   replaceIntakeFieldsForService,
   requireBusinessRole,
 } from '@/lib/tenants/repository'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
 
 const fieldSchema = z.object({
   key: z
@@ -68,5 +69,21 @@ export async function PUT(
   }
 
   const fields = await replaceIntakeFieldsForService(params.id, parsed.data.fields)
+
+  if (service.businessId) {
+    await recordBusinessAuditLog({
+      businessId: service.businessId,
+      actorUserId: session.id,
+      actorName: session.name ?? null,
+      actorPhone: session.phoneNumber,
+      action: 'INTAKE_FIELDS_UPDATED',
+      entityType: 'INTAKE_FORM',
+      entityId: params.id,
+      summaryFa: `بروزرسانی فرم اطلاعات پیش از رزرو خدمت «${service.titleFa || service.title}» (${fields.length} پرسش)`,
+      metadata: { fieldsCount: fields.length },
+      ipAddress: extractRequestIp(req),
+    })
+  }
+
   return NextResponse.json({ success: true, fields })
 }

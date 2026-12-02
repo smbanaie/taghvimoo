@@ -17,10 +17,18 @@ function isPublicMutation(pathname: string, method: string): boolean {
   if (pathname === '/api/v1/payments/verify' && method === 'POST') {
     return true
   }
+  if (pathname === '/api/v1/auth/refresh' && method === 'POST') {
+    return true
+  }
   return false
 }
 
-const SENSITIVE_PATHS = ['/api/auth/send-otp', '/api/auth/verify-otp', '/api/bookings']
+const SENSITIVE_PATHS = [
+  '/api/auth/send-otp',
+  '/api/auth/verify-otp',
+  '/api/v1/auth/refresh',
+  '/api/bookings',
+]
 
 const SECURE_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',

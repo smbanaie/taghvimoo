@@ -2,7 +2,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { BarChart3, Download } from 'lucide-react'
+import { BarChart3, CalendarRange, Download, TrendingUp, UserPlus, XCircle } from 'lucide-react'
 import { JalaliDatePicker } from '@/components/ui/jalali-date-picker'
 import { toPersianDigits } from '@/lib/jalali/adapter'
 import { fa } from '@/lib/translations/fa'
@@ -53,6 +53,51 @@ interface ReportData {
   }>
 }
 
+interface BusinessMonthlyRow {
+  monthKey: string
+  monthLabelFa: string
+  newCustomersCount: number
+  newMembershipsCount: number
+  membershipRevenueToman: number
+  totalBookings: number
+  confirmedBookings: number
+  pendingApprovalBookings: number
+  cancelledBookings: number
+  rejectedBookings: number
+  cancellationRatePct: number
+  grossRevenueToman: number
+  discountToman: number
+  netRevenueToman: number
+  onlineRevenueToman: number
+  cashRevenueToman: number
+  platformFee1PctToman: number
+  merchantNetToman: number
+  payoutRequestedToman: number
+}
+
+interface MonthlyReportResponse {
+  months: BusinessMonthlyRow[]
+  totals: {
+    newCustomersCount: number
+    newMembershipsCount: number
+    membershipRevenueToman: number
+    totalBookings: number
+    confirmedBookings: number
+    cancelledOrRejectedCount: number
+    cancellationRatePct: number
+    grossRevenueToman: number
+    discountToman: number
+    netRevenueToman: number
+    onlineRevenueToman: number
+    cashRevenueToman: number
+    platformFee1PctToman: number
+    merchantNetToman: number
+    payoutRequestedToman: number
+    revenueGrowthPct: number | null
+    bookingsGrowthPct: number | null
+  }
+}
+
 function formatToman(n: number): string {
   return `${toPersianDigits(new Intl.NumberFormat('en-US').format(Math.round(n)))} تومان`
 }
@@ -68,8 +113,10 @@ export default function ReportsDashboardPage() {
   const [fromDate, setFromDate] = useState<Date | null>(null)
   const [toDate, setToDate] = useState<Date | null>(null)
   const [showDateFilters, setShowDateFilters] = useState(false)
+  const [monthsWindow, setMonthsWindow] = useState(6)
 
   const [report, setReport] = useState<ReportData | null>(null)
+  const [monthlyReport, setMonthlyReport] = useState<MonthlyReportResponse | null>(null)
   const [loading, setLoading] = useState(true)
 
   const loadFilters = useCallback(async (bizId: string) => {
@@ -94,16 +141,31 @@ export default function ReportsDashboardPage() {
     [branchId, staffMemberId, fromDate, toDate],
   )
 
+  const buildMonthlyQuery = useCallback(
+    (bizId: string) => {
+      const sp = new URLSearchParams({
+        businessId: bizId,
+        months: String(monthsWindow),
+      })
+      if (branchId) sp.set('branchId', branchId)
+      if (staffMemberId) sp.set('staffMemberId', staffMemberId)
+      return sp.toString()
+    },
+    [branchId, staffMemberId, monthsWindow],
+  )
+
   const loadReport = useCallback(
     async (bizId: string) => {
       if (!bizId) return
-      const res = await fetch(`/api/v1/reports?${buildQuery(bizId)}`, {
-        credentials: 'include',
-      })
-      const data = await res.json()
+      const [res, mRes] = await Promise.all([
+        fetch(`/api/v1/reports?${buildQuery(bizId)}`, { credentials: 'include' }),
+        fetch(`/api/v1/reports/monthly?${buildMonthlyQuery(bizId)}`, { credentials: 'include' }),
+      ])
+      const [data, mData] = await Promise.all([res.json(), mRes.json()])
       if (res.ok) setReport(data)
+      if (mRes.ok) setMonthlyReport(mData)
     },
-    [buildQuery],
+    [buildMonthlyQuery, buildQuery],
   )
 
   useEffect(() => {
@@ -129,6 +191,11 @@ export default function ReportsDashboardPage() {
   if (loading) {
     return <div className="surface p-8 text-center text-sm text-slate-500">در حال بارگذاری...</div>
   }
+
+  const maxMonthlyNet = Math.max(
+    1,
+    ...(monthlyReport?.months.map((m) => m.netRevenueToman) ?? [0]),
+  )
 
   return (
     <div className="space-y-6">
@@ -171,7 +238,7 @@ export default function ReportsDashboardPage() {
       </div>
 
       {selectedBusinessId && (
-        <div className="surface p-5 space-y-4">
+        <div className="surface space-y-4 p-5">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="field-label">شعبه</label>
@@ -227,6 +294,179 @@ export default function ReportsDashboardPage() {
             </div>
           )}
         </div>
+      )}
+
+      {/* Monthly Executive Management Report */}
+      {monthlyReport && (
+        <section className="space-y-4" data-testid="business-monthly-report-section">
+          <div className="surface p-5">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
+              <div>
+                <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  <CalendarRange className="h-4 w-4 text-primary" aria-hidden />
+                  {fa.monthlyReports.title}
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">{fa.monthlyReports.subtitle}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={monthsWindow}
+                  onChange={(e) => setMonthsWindow(Number(e.target.value))}
+                  className="field h-10 w-auto text-xs"
+                  data-testid="monthly-window-select"
+                >
+                  <option value={3}>۳ ماه اخیر</option>
+                  <option value={6}>۶ ماه اخیر</option>
+                  <option value={12}>۱۲ ماه اخیر</option>
+                </select>
+                {selectedBusinessId && (
+                  <a
+                    href={`/api/v1/reports/monthly?${buildMonthlyQuery(selectedBusinessId)}&format=csv`}
+                    className="inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-50"
+                    data-testid="export-monthly-csv-link"
+                  >
+                    <Download className="h-4 w-4 text-primary" aria-hidden />
+                    {fa.monthlyReports.exportCsv}
+                  </a>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-4">
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span>ثبت‌نام مشتریان جدید</span>
+                  <UserPlus className="h-4 w-4 text-primary" aria-hidden />
+                </div>
+                <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
+                  {toPersianDigits(String(monthlyReport.totals.newCustomersCount))}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                  {toPersianDigits(String(monthlyReport.totals.newMembershipsCount))} عضویت باشگاه
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span>نرخ لغو و رد نوبت‌ها</span>
+                  <XCircle className="h-4 w-4 text-red-600" aria-hidden />
+                </div>
+                <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
+                  {toPersianDigits(String(monthlyReport.totals.cancellationRatePct))}٪
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                  {toPersianDigits(String(monthlyReport.totals.cancelledOrRejectedCount))} از{' '}
+                  {toPersianDigits(String(monthlyReport.totals.totalBookings))} نوبت
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span>درآمد خالص دوره</span>
+                  <TrendingUp className="h-4 w-4 text-emerald-600" aria-hidden />
+                </div>
+                <p className="mt-2 text-lg font-bold text-emerald-700 tabular-nums">
+                  {formatToman(monthlyReport.totals.netRevenueToman)}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                  سهم کسب‌وکار: {formatToman(monthlyReport.totals.merchantNetToman)}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span>کارمزد ۱٪ و تسویه</span>
+                  <BarChart3 className="h-4 w-4 text-amber-600" aria-hidden />
+                </div>
+                <p className="mt-2 text-lg font-bold text-amber-700 tabular-nums">
+                  {formatToman(monthlyReport.totals.platformFee1PctToman)}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                  تسویه درخواستی: {formatToman(monthlyReport.totals.payoutRequestedToman)}
+                </p>
+              </div>
+            </div>
+
+            {/* Clean proportional monthly revenue bar strip */}
+            <div className="mt-5 grid grid-cols-3 gap-3 sm:grid-cols-6">
+              {monthlyReport.months.slice(-6).map((m) => {
+                const ratio = Math.round((m.netRevenueToman / maxMonthlyNet) * 100)
+                return (
+                  <div key={m.monthKey} className="rounded-xl border border-slate-100 p-3">
+                    <div className="flex h-16 items-end">
+                      <div
+                        className="w-full rounded-md bg-primary/80 transition-all"
+                        style={{ height: `${Math.max(ratio, m.totalBookings > 0 ? 12 : 4)}%` }}
+                      />
+                    </div>
+                    <p className="mt-2 truncate text-[11px] font-semibold text-slate-700">
+                      {m.monthLabelFa}
+                    </p>
+                    <p className="text-[11px] text-slate-500 tabular-nums">
+                      {toPersianDigits(String(m.totalBookings))} نوبت
+                    </p>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="table-shell overflow-x-auto">
+            <table className="w-full">
+              <thead className="table-head">
+                <tr>
+                  <th className="px-4 py-3 text-right font-medium">ماه شمسی</th>
+                  <th className="px-4 py-3 text-right font-medium">مشتریان جدید</th>
+                  <th className="px-4 py-3 text-right font-medium">عضویت جدید</th>
+                  <th className="px-4 py-3 text-right font-medium">کل / تاییدشده</th>
+                  <th className="px-4 py-3 text-right font-medium">لغو و رد (نرخ)</th>
+                  <th className="px-4 py-3 text-right font-medium">درآمد خالص</th>
+                  <th className="px-4 py-3 text-right font-medium">آنلاین / نقدی</th>
+                  <th className="px-4 py-3 text-right font-medium">کارمزد ۱٪</th>
+                </tr>
+              </thead>
+              <tbody data-testid="monthly-report-table-body">
+                {monthlyReport.months
+                  .slice()
+                  .reverse()
+                  .map((m) => {
+                    const cancelled = m.cancelledBookings + m.rejectedBookings
+                    return (
+                      <tr key={m.monthKey} className="table-row">
+                        <td className="whitespace-nowrap px-4 py-3.5 text-xs font-semibold text-slate-900">
+                          {m.monthLabelFa}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs font-semibold text-primary tabular-nums">
+                          {toPersianDigits(String(m.newCustomersCount))}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-slate-700 tabular-nums">
+                          {toPersianDigits(String(m.newMembershipsCount))}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-slate-700 tabular-nums">
+                          {toPersianDigits(String(m.totalBookings))} ·{' '}
+                          <span className="text-emerald-700">
+                            {toPersianDigits(String(m.confirmedBookings))}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-red-700 tabular-nums">
+                          {toPersianDigits(String(cancelled))} ({toPersianDigits(String(m.cancellationRatePct))}٪)
+                        </td>
+                        <td className="px-4 py-3.5 text-xs font-bold text-emerald-700 tabular-nums">
+                          {formatToman(m.netRevenueToman)}
+                        </td>
+                        <td className="px-4 py-3.5 text-[11px] text-slate-600 tabular-nums">
+                          {formatToman(m.onlineRevenueToman)} / {formatToman(m.cashRevenueToman)}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs font-semibold text-amber-700 tabular-nums">
+                          {formatToman(m.platformFee1PctToman)}
+                        </td>
+                      </tr>
+                    )
+                  })}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
 
       {report && (

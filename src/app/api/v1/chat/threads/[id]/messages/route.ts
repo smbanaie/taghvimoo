@@ -3,8 +3,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { getSessionFromRequest } from '@/lib/auth/session'
-import { sendChatMessage } from '@/lib/chat/repository'
+import { getThreadDetail, sendChatMessage } from '@/lib/chat/repository'
 import type { ChatViewerRole } from '@/lib/chat/types'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
 
 export const dynamic = 'force-dynamic'
 
@@ -48,5 +49,29 @@ export async function POST(
   if ('error' in result) {
     return NextResponse.json({ error: result.error }, { status: result.status })
   }
+
+  if (result.data.senderType === 'STAFF') {
+    const detail = await getThreadDetail({
+      threadId: params.id,
+      userId: session.id,
+      as: 'STAFF',
+      markRead: false,
+    })
+    if ('data' in detail) {
+      await recordBusinessAuditLog({
+        businessId: detail.data.thread.businessId,
+        actorUserId: session.id,
+        actorName: session.name ?? null,
+        actorPhone: session.phoneNumber,
+        action: 'CHAT_REPLY_SENT',
+        entityType: 'CHAT_MESSAGE',
+        entityId: result.data.id,
+        summaryFa: `پاسخ به گفتگوی مشتری «${detail.data.thread.customerName}»`,
+        metadata: { threadId: params.id },
+        ipAddress: extractRequestIp(req),
+      })
+    }
+  }
+
   return NextResponse.json({ message: result.data }, { status: 201 })
 }

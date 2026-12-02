@@ -46,6 +46,15 @@ This file defines mandatory architectural, security, localization, and testing r
 2. Write notification jobs to `NotificationOutbox` within the transaction and dispatch asynchronously.
 3. Never log plaintext OTP codes, secrets, or sensitive medical/consulting intake answers.
 
+### 2.7 Dual-Database Strategy & Mandatory `DATABASE-DESIGN.md` Sync
+1. **Primary / Production DB (PostgreSQL 18):** `prisma/schema.prisma` is the canonical PostgreSQL schema for development & production (`docker-compose.prod.yml` runs PostgreSQL 18 + `prisma migrate deploy`).
+2. **Test DB (SQLite):** Automated tests use `prisma/schema.test.prisma` (`provider = "sqlite"`, generated cleanly via `npm run db:test:sync` / `npm run db:test:push`). Never manually diverge `schema.test.prisma` from `schema.prisma`.
+3. **Mandatory Documentation Update on Every Schema Change:** Whenever ANY table, column, enum, constraint, index, or relation in `prisma/schema.prisma` is added or modified, you MUST in the same change:
+   - Add a forward-compatible PostgreSQL migration under `prisma/migrations/`.
+   - Regenerate `prisma/schema.test.prisma` via `npm run db:test:sync`.
+   - Update **`DATABASE-DESIGN.md`** (ERD diagram, table definition, indexes, and relation descriptions) to reflect the exact new schema.
+   - Add or update an Architecture Decision Record in `/ADR/`.
+
 ---
 
 ## 3. Security Checklist for Every PR
@@ -55,6 +64,7 @@ This file defines mandatory architectural, security, localization, and testing r
 - [ ] No `process.env.*` secrets referenced in `'use client'` files (remove `NEXTAUTH_SECRET` from `session-client.ts`).
 - [ ] Rate limiting applied to OTP, booking creation, search, coupons, and chat endpoints.
 - [ ] Upload endpoints validate MIME type, file size, and store in object storage (not local container disk).
+- [ ] Sensitive admin mutations record an immutable `BusinessAuditLog` entry scoped to `businessId`.
 
 ---
 
@@ -72,5 +82,6 @@ This file defines mandatory architectural, security, localization, and testing r
 2. **Required Checks Before Merge:**
    - `npm run lint` (0 warnings/errors)
    - `npx tsc --noEmit` (strict TypeScript pass)
+   - `npm run db:test:push` + SQLite relational test verification
    - Unit/integration tests (Jalali conversions, 1% fee ledger, concurrent booking race condition test)
    - Playwright E2E suite covering Super Admin, Business Admin, Staff, Customer, and Bot/Mobile API contracts.

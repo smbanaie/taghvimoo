@@ -7,6 +7,7 @@ import {
   listMembershipPlansForBusiness,
   updateMembershipPlanForBusiness,
 } from '@/lib/finance/repository'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
 
 const createPlanSchema = z.object({
   businessId: z.string().trim().min(1),
@@ -66,6 +67,21 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
   }
 
+  if (result.plan) {
+    await recordBusinessAuditLog({
+      businessId: result.plan.businessId,
+      actorUserId: session.id,
+      actorName: session.name ?? null,
+      actorPhone: session.phoneNumber,
+      action: 'MEMBERSHIP_PLAN_CREATED',
+      entityType: 'MEMBERSHIP_PLAN',
+      entityId: result.plan.id,
+      summaryFa: `ایجاد پلن عضویت «${result.plan.nameFa}» (${result.plan.priceToman} تومان)`,
+      metadata: { billingCycle: result.plan.billingCycle, priceToman: result.plan.priceToman },
+      ipAddress: extractRequestIp(req),
+    })
+  }
+
   return NextResponse.json({ success: true, plan: result.plan }, { status: 201 })
 }
 
@@ -91,6 +107,21 @@ export async function PATCH(req: NextRequest) {
   )
   if (result.error) {
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
+  }
+
+  if (result.plan) {
+    await recordBusinessAuditLog({
+      businessId: result.plan.businessId,
+      actorUserId: session.id,
+      actorName: session.name ?? null,
+      actorPhone: session.phoneNumber,
+      action: 'MEMBERSHIP_PLAN_UPDATED',
+      entityType: 'MEMBERSHIP_PLAN',
+      entityId: result.plan.id,
+      summaryFa: `ویرایش پلن عضویت «${result.plan.nameFa}» (${result.plan.isActive ? 'فعال' : 'غیرفعال'})`,
+      metadata: { isActive: result.plan.isActive, priceToman: result.plan.priceToman },
+      ipAddress: extractRequestIp(req),
+    })
   }
 
   return NextResponse.json({ success: true, plan: result.plan })

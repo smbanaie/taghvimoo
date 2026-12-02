@@ -8,6 +8,7 @@ import {
   listBusinessesForUser,
   listStaffForBusiness,
 } from '@/lib/tenants/repository'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
 
 const createBusinessSchema = z.object({
   name: z.string().trim().min(2, 'نام کسب‌وکار باید حداقل ۲ کاراکتر باشد.').max(120),
@@ -74,6 +75,24 @@ export async function POST(req: NextRequest) {
       listBranchesForBusiness(result.business.id),
       listStaffForBusiness(result.business.id),
     ])
+
+    await recordBusinessAuditLog({
+      businessId: result.business.id,
+      actorUserId: session.id,
+      actorName: session.name ?? null,
+      actorPhone: session.phoneNumber,
+      actorRole: 'OWNER',
+      action: 'BUSINESS_CREATED',
+      entityType: 'BUSINESS',
+      entityId: result.business.id,
+      summaryFa: `ایجاد کسب‌وکار «${result.business.name}» با نشانی /${result.business.slug}`,
+      metadata: {
+        slug: result.business.slug,
+        categoryId: result.business.categoryId,
+        isPublic: result.business.isPublic,
+      },
+      ipAddress: extractRequestIp(req),
+    })
 
     return NextResponse.json(
       {

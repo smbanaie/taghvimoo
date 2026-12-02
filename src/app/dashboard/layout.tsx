@@ -12,6 +12,7 @@ import {
   Contact,
   Dumbbell,
   Gift,
+  History,
   Layers,
   LayoutGrid,
   LogOut,
@@ -37,6 +38,7 @@ const NAV = [
   { href: '/dashboard/event-types', label: 'انواع رویداد', icon: 'layers' },
   { href: '/dashboard/bookings', label: 'نوبت‌های من', icon: 'calendar' },
   { href: '/dashboard/inbox', label: fa.chat.inboxNav, icon: 'chat' },
+  { href: '/dashboard/audit-logs', label: fa.auditLogs.nav, icon: 'audit' },
   { href: '/settings/notifications', label: fa.notifications.nav, icon: 'bell' },
   { href: '/dashboard/clients', label: 'پروندهٔ مشتریان', icon: 'clients' },
   { href: '/dashboard/notes', label: 'یادداشت‌های خصوصی', icon: 'notes' },
@@ -65,6 +67,8 @@ function NavIcon({ name }: { name: string }) {
       return <Calendar className="h-5 w-5" aria-hidden />
     case 'chat':
       return <MessageSquareText className="h-5 w-5" aria-hidden />
+    case 'audit':
+      return <History className="h-5 w-5" aria-hidden />
     case 'bell':
       return <BellRing className="h-5 w-5" aria-hidden />
     case 'clients':

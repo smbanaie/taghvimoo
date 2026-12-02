@@ -201,6 +201,7 @@ model User {
   notificationPrefs    NotificationPreference[]
   notificationOutboxes NotificationOutbox[]
   inAppNotifications   InAppNotification[]
+  actorAuditLogs       BusinessAuditLog[]       @relation("AuditActor")
 }
 
 model RefreshToken {
@@ -263,6 +264,7 @@ model Business {
   coupons             Coupon[]
   clientNotes         ClientNote[]
   chatThreads         ChatThread[]
+  auditLogs           BusinessAuditLog[]
 
   @@index([ownerId])
   @@index([isPublic, status, createdAt])
@@ -755,3 +757,26 @@ model SmsLog {
 
   @@index([phone, createdAt])
 }
+
+model BusinessAuditLog {
+  id           String   @id @default(uuid())
+  businessId   String
+  business     Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  actorUserId  String?
+  actorUser    User?    @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  actorName    String?
+  actorPhone   String?
+  actorRole    String   @default("ADMIN")
+  action       String
+  entityType   String
+  entityId     String?
+  summaryFa    String
+  metadataJson Json?
+  ipAddress    String?
+  createdAt    DateTime @default(now())
+
+  @@index([businessId, createdAt])
+  @@index([businessId, entityType, createdAt])
+  @@index([actorUserId, createdAt])
+}
+

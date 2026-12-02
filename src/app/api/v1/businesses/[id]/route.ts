@@ -9,6 +9,7 @@ import {
   requireBusinessRole,
   updateBusinessForAdmin,
 } from '@/lib/tenants/repository'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
 
 const updateBusinessSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
@@ -74,6 +75,21 @@ export async function PATCH(
     if (result.error) {
       return NextResponse.json({ error: result.error }, { status: result.status || 400 })
     }
+
+    await recordBusinessAuditLog({
+      businessId: params.id,
+      actorUserId: session.id,
+      actorName: session.name ?? null,
+      actorPhone: session.phoneNumber,
+      action: 'BUSINESS_UPDATED',
+      entityType: 'BUSINESS',
+      entityId: params.id,
+      summaryFa: `ویرایش تنظیمات کسب‌وکار «${result.business?.name || params.id}»`,
+      metadata: {
+        updatedFields: Object.keys(parsed.data),
+      },
+      ipAddress: extractRequestIp(req),
+    })
 
     return NextResponse.json({ success: true, business: result.business })
   } catch (err) {

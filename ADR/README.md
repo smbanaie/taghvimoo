@@ -16,6 +16,8 @@ This directory documents significant architectural, security, data-modeling, and
 | [0008](./0008-p3-private-notes-and-client-dossiers.md) | Private Consultant Notes, Client Dossiers & Author-Only Isolation | Accepted | 2026-12-01 |
 | [0009](./0009-p3-in-app-chat-and-unified-inbox.md) | In-App Chat, Unified Inbox & Server-Sent Event Delivery | Accepted | 2026-12-01 |
 | [0010](./0010-p3-multi-channel-notification-router.md) | Multi-Channel Notification Router & Transactional Outbox | Accepted | 2026-12-02 |
+| [0011](./0011-mobile-refresh-tokens-and-api-sdk.md) | Rotating JWT Refresh Tokens & Shared Typed API Client SDK | Accepted | 2026-12-02 |
+| [0012](./0012-sqlite-test-db-pg18-prod-audit-logs-and-monthly-reports.md) | Dual Database (SQLite Test / PostgreSQL 18 Prod), Business Audit Log & Monthly Reports | Accepted | 2026-12-02 |
 
 ---
 

@@ -8,7 +8,8 @@ import { redirect } from 'next/navigation';
 import { getAuthSecret } from './secret';
 
 const COOKIE_NAME = 'tt_session';
-const TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+const TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days (Web HttpOnly cookie)
+export const ACCESS_TOKEN_TTL_SECONDS = 60 * 15; // 15 minutes (Mobile Bearer JWT)
 
 export type PlatformRoleType = 'USER' | 'SUPER_ADMIN';
 
@@ -43,9 +44,17 @@ export function isSuperAdminSession(session: SessionUser | null): boolean {
 
 export function createSessionToken(user: SessionUser): string {
   return sign(
-    { ...user, iat: Math.floor(Date.now() / 1000) },
+    { ...user, tokenType: 'session', iat: Math.floor(Date.now() / 1000) },
     getAuthSecret(),
     { expiresIn: TTL_SECONDS },
+  );
+}
+
+export function createAccessToken(user: SessionUser): string {
+  return sign(
+    { ...user, tokenType: 'access', iat: Math.floor(Date.now() / 1000) },
+    getAuthSecret(),
+    { expiresIn: ACCESS_TOKEN_TTL_SECONDS },
   );
 }
 

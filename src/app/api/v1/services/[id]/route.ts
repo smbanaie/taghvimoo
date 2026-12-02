@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { getSessionFromRequest } from '@/lib/auth/session'
 import {
   deleteServiceForHost,
+  resolveEventType,
   updateServiceForHost,
 } from '@/lib/event-types/repository'
 import {
@@ -14,6 +15,7 @@ import {
   listIntakeFieldsForService,
   setStaffIdsForService,
 } from '@/lib/tenants/repository'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
 
 const updateServiceSchema = z.object({
   businessId: z.string().trim().nullable().optional(),
@@ -82,6 +84,21 @@ export async function PATCH(
 
     const intakeFields = await listIntakeFieldsForService(params.id)
 
+    if (updated.businessId) {
+      await recordBusinessAuditLog({
+        businessId: updated.businessId,
+        actorUserId: session.id,
+        actorName: session.name ?? null,
+        actorPhone: session.phoneNumber,
+        action: 'SERVICE_UPDATED',
+        entityType: 'SERVICE',
+        entityId: updated.id,
+        summaryFa: `ویرایش خدمت «${updated.titleFa || updated.title}»`,
+        metadata: { updatedFields: Object.keys(parsed.data) },
+        ipAddress: extractRequestIp(req),
+      })
+    }
+
     return NextResponse.json({
       success: true,
       service: { ...updated, staffMemberIds, intakeFields },
@@ -103,6 +120,7 @@ export async function DELETE(
   if (!session) return unauthorized()
 
   try {
+    const existingService = await resolveEventType(params.id, session.id)
     const authorizedBizIds = await listBusinessIdsForUser(session.id, [
       'OWNER',
       'ADMIN',
@@ -115,6 +133,19 @@ export async function DELETE(
     )
     if (!deleted) {
       return NextResponse.json({ error: 'خدمت یافت نشد یا دسترسی غیرمجاز است.' }, { status: 404 })
+    }
+    if (existingService?.businessId) {
+      await recordBusinessAuditLog({
+        businessId: existingService.businessId,
+        actorUserId: session.id,
+        actorName: session.name ?? null,
+        actorPhone: session.phoneNumber,
+        action: 'SERVICE_DELETED',
+        entityType: 'SERVICE',
+        entityId: params.id,
+        summaryFa: `حذف خدمت «${existingService.titleFa || existingService.title}»`,
+        ipAddress: extractRequestIp(req),
+      })
     }
     return NextResponse.json({ success: true })
   } catch (err) {

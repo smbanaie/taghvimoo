@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { getSessionFromRequest } from '@/lib/auth/session'
 import { updateBranchForBusiness } from '@/lib/tenants/repository'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
 
 const patchBranchSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
@@ -38,6 +39,19 @@ export async function PATCH(
   if (result.error) {
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
   }
+
+  await recordBusinessAuditLog({
+    businessId: params.id,
+    actorUserId: session.id,
+    actorName: session.name ?? null,
+    actorPhone: session.phoneNumber,
+    action: 'BRANCH_UPDATED',
+    entityType: 'BRANCH',
+    entityId: params.branchId,
+    summaryFa: `بروزرسانی اطلاعات شعبهٔ «${result.branch?.name || params.branchId}»`,
+    metadata: { updatedFields: Object.keys(parsed.data) },
+    ipAddress: extractRequestIp(req),
+  })
 
   return NextResponse.json({ success: true, branch: result.branch })
 }

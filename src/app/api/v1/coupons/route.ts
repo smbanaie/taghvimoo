@@ -6,6 +6,7 @@ import {
   createCouponForBusiness,
   listCouponsForBusiness,
 } from '@/lib/finance/repository'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
 
 const createCouponSchema = z.object({
   businessId: z.string().trim().min(1),
@@ -67,5 +68,24 @@ export async function POST(req: NextRequest) {
   if (result.error) {
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
   }
+
+  if (result.coupon) {
+    await recordBusinessAuditLog({
+      businessId: d.businessId,
+      actorUserId: session.id,
+      actorName: session.name ?? null,
+      actorPhone: session.phoneNumber,
+      action: 'COUPON_CREATED',
+      entityType: 'COUPON',
+      entityId: result.coupon.id,
+      summaryFa: `ایجاد کد تخفیف «${result.coupon.code}»`,
+      metadata: {
+        discountType: result.coupon.discountType,
+        discountValue: result.coupon.discountValue,
+      },
+      ipAddress: extractRequestIp(req),
+    })
+  }
+
   return NextResponse.json({ success: true, coupon: result.coupon }, { status: 201 })
 }

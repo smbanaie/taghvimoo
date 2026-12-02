@@ -5,6 +5,7 @@ node_modules/
 
 # Build outputs
 .next/
+.next-dev/
 out/
 dist/
 build/
@@ -43,3 +44,6 @@ test-results/
 playwright-report/
 tsconfig.tsbuildinfo
 next-env.d.ts
+prisma/*.db
+prisma/*.db-*
+

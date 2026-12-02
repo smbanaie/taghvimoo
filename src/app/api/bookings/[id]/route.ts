@@ -18,6 +18,7 @@ import {
 } from '@/lib/notifications/booking-events'
 import { requireBusinessRole } from '@/lib/tenants/repository'
 import { refundMembershipCredit } from '@/lib/finance/repository'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
 
 const patchBookingSchema = z.object({
   action: z.enum(['approve', 'reject', 'cancel', 'reschedule']).optional(),
@@ -169,6 +170,21 @@ export async function PATCH(
           previousTimeLabel: timeLabel(existing.startTime),
         })
 
+        if (existing.businessId) {
+          await recordBusinessAuditLog({
+            businessId: existing.businessId,
+            actorUserId: session.id,
+            actorName: session.name ?? null,
+            actorPhone: session.phoneNumber,
+            action: 'BOOKING_RESCHEDULED',
+            entityType: 'BOOKING',
+            entityId: params.id,
+            summaryFa: `تغییر زمان نوبت «${existing.attendeeName}» به ${nextJalali} ساعت ${timeLabel(nextStart)}`,
+            metadata: { newJalaliDate: nextJalali, newTime: timeLabel(nextStart) },
+            ipAddress: extractRequestIp(req),
+          })
+        }
+
         return NextResponse.json({
           success: true,
           message: 'زمان رزرو تغییر کرد.',
@@ -252,6 +268,21 @@ export async function PATCH(
         previousJalaliDate: existing.jalaliDateFa,
         previousTimeLabel: timeLabel(existing.startTime),
       })
+
+      if (existing.businessId) {
+        await recordBusinessAuditLog({
+          businessId: existing.businessId,
+          actorUserId: session.id,
+          actorName: session.name ?? null,
+          actorPhone: session.phoneNumber,
+          action: 'BOOKING_RESCHEDULED',
+          entityType: 'BOOKING',
+          entityId: params.id,
+          summaryFa: `تغییر زمان نوبت «${existing.attendeeName}» به ${nextJalali} ساعت ${timeLabel(nextStart)}`,
+          metadata: { newJalaliDate: nextJalali, newTime: timeLabel(nextStart) },
+          ipAddress: extractRequestIp(req),
+        })
+      }
 
       return NextResponse.json({
         success: true,
@@ -337,6 +368,33 @@ export async function PATCH(
         await notifyBookingCancelled(bookingCtx)
       }
 
+      if (existing.businessId) {
+        const auditAction =
+          targetStatus === 'confirmed'
+            ? 'BOOKING_APPROVED'
+            : targetStatus === 'rejected'
+              ? 'BOOKING_REJECTED'
+              : 'BOOKING_CANCELLED'
+        const label =
+          targetStatus === 'confirmed'
+            ? 'تایید'
+            : targetStatus === 'rejected'
+              ? 'رد'
+              : 'لغو'
+        await recordBusinessAuditLog({
+          businessId: existing.businessId,
+          actorUserId: session.id,
+          actorName: session.name ?? null,
+          actorPhone: session.phoneNumber,
+          action: auditAction,
+          entityType: 'BOOKING',
+          entityId: params.id,
+          summaryFa: `${label} نوبت «${existing.attendeeName}» برای «${eventTitle}» (${jDate})`,
+          metadata: { status: targetStatus, rejectionReason: rejectionReason ?? null },
+          ipAddress: extractRequestIp(req),
+        })
+      }
+
       return NextResponse.json({
         success: true,
         status: targetStatus,
@@ -400,6 +458,33 @@ export async function PATCH(
         eventTitle: memExisting.eventTitle,
         jalaliDate: memExisting.jalaliDateFa,
         timeLabel: timeLabel(memExisting.startTime),
+      })
+    }
+
+    if (memExisting.businessId) {
+      const auditAction =
+        targetStatus === 'confirmed'
+          ? 'BOOKING_APPROVED'
+          : targetStatus === 'rejected'
+            ? 'BOOKING_REJECTED'
+            : 'BOOKING_CANCELLED'
+      const label =
+        targetStatus === 'confirmed'
+          ? 'تایید'
+          : targetStatus === 'rejected'
+            ? 'رد'
+            : 'لغو'
+      await recordBusinessAuditLog({
+        businessId: memExisting.businessId,
+        actorUserId: session.id,
+        actorName: session.name ?? null,
+        actorPhone: session.phoneNumber,
+        action: auditAction,
+        entityType: 'BOOKING',
+        entityId: params.id,
+        summaryFa: `${label} نوبت «${memExisting.attendeeName}» برای «${memExisting.eventTitle}» (${memExisting.jalaliDateFa})`,
+        metadata: { status: targetStatus, rejectionReason: rejectionReason ?? null },
+        ipAddress: extractRequestIp(req),
       })
     }
 

@@ -8,6 +8,7 @@ import {
   listStaffForBusiness,
   requireBusinessRole,
 } from '@/lib/tenants/repository'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
 
 const createStaffSchema = z.object({
   displayName: z.string().trim().min(2, 'نام متخصص الزامی است.').max(120),
@@ -66,6 +67,19 @@ export async function POST(
   if (result.error) {
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
   }
+
+  await recordBusinessAuditLog({
+    businessId: params.id,
+    actorUserId: session.id,
+    actorName: session.name ?? null,
+    actorPhone: session.phoneNumber,
+    action: 'STAFF_ADDED',
+    entityType: 'STAFF',
+    entityId: result.member?.id ?? null,
+    summaryFa: `افزودن همکار جدید «${parsed.data.displayName}» با نقش ${parsed.data.role}`,
+    metadata: { role: parsed.data.role, branchId: parsed.data.branchId ?? null },
+    ipAddress: extractRequestIp(req),
+  })
 
   return NextResponse.json({ success: true, member: result.member }, { status: 201 })
 }

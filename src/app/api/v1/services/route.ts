@@ -16,6 +16,7 @@ import {
   requireBusinessRole,
   setStaffIdsForService,
 } from '@/lib/tenants/repository'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
 
 const createServiceSchema = z.object({
   businessId: z.string().trim().nullable().optional(),
@@ -113,6 +114,25 @@ export async function POST(req: NextRequest) {
     let staffMemberIds: string[] = []
     if (parsed.data.staffMemberIds && parsed.data.staffMemberIds.length > 0) {
       staffMemberIds = await setStaffIdsForService(service.id, parsed.data.staffMemberIds)
+    }
+
+    if (service.businessId) {
+      await recordBusinessAuditLog({
+        businessId: service.businessId,
+        actorUserId: session.id,
+        actorName: session.name ?? null,
+        actorPhone: session.phoneNumber,
+        action: 'SERVICE_CREATED',
+        entityType: 'SERVICE',
+        entityId: service.id,
+        summaryFa: `ایجاد خدمت «${service.titleFa || service.title}» (${service.duration} دقیقه)`,
+        metadata: {
+          serviceKind: service.serviceKind,
+          priceToman: service.priceToman,
+          duration: service.duration,
+        },
+        ipAddress: extractRequestIp(req),
+      })
     }
 
     return NextResponse.json(

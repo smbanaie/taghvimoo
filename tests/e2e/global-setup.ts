@@ -17,6 +17,7 @@ const TEST_SLUG_PREFIXES = [
   'p2-biz-',
   'ref-biz-',
   'p3-notes-',
+  'p4-audit-',
   'e2e-',
 ]
 
@@ -89,6 +90,7 @@ export default async function globalSetup() {
         },
       }),
       prisma.payoutRequest.deleteMany({ where: { businessId: { in: cleanupIds } } }),
+      prisma.businessAuditLog.deleteMany({ where: { businessId: { in: cleanupIds } } }),
       prisma.clientNote.deleteMany({ where: { businessId: { in: cleanupIds } } }),
       prisma.chatThread.deleteMany({ where: { businessId: { in: cleanupIds } } }),
       prisma.bookingIntakeAnswer.deleteMany({

@@ -1,0 +1,257 @@
+// src/lib/audit/repository.ts
+// Persistent + in-memory repository for BusinessAuditLog.
+// Records all Business Owner / Admin / Branch Manager / Staff actions scoped by businessId.
+
+import type { Prisma } from '@prisma/client'
+import { prisma } from '@/lib/prisma'
+import { isDatabaseReady } from '@/lib/auth/session-helpers'
+import { getMemberRoleInBusiness, requireBusinessRole } from '@/lib/tenants/repository'
+import type { AuditActionType, AuditEntityType, BusinessAuditLogRecord } from './types'
+
+const globalForAudit = globalThis as unknown as {
+  __ttBusinessAuditLogs?: BusinessAuditLogRecord[]
+}
+
+function getAuditMemList(): BusinessAuditLogRecord[] {
+  if (!globalForAudit.__ttBusinessAuditLogs) {
+    globalForAudit.__ttBusinessAuditLogs = []
+  }
+  return globalForAudit.__ttBusinessAuditLogs
+}
+
+export function extractRequestIp(req?: Request | { headers: Headers } | null): string | null {
+  if (!req) return null
+  const xff = req.headers.get('x-forwarded-for')
+  if (xff) {
+    const first = xff.split(',')[0]?.trim()
+    if (first) return first.slice(0, 64)
+  }
+  const realIp = req.headers.get('x-real-ip')?.trim()
+  return realIp ? realIp.slice(0, 64) : null
+}
+
+function sanitizeMetadata(meta?: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (!meta) return null
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(meta)) {
+    if (v === undefined) continue
+    // Never log secrets, tokens, passwords, or private intake payloads
+    if (/secret|token|password|otp|answer/i.test(k)) continue
+    if (typeof v === 'string') {
+      out[k] = v.slice(0, 200)
+    } else if (typeof v === 'number' || typeof v === 'boolean' || v === null) {
+      out[k] = v
+    } else if (Array.isArray(v)) {
+      out[k] = v.slice(0, 20)
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null
+}
+
+export async function recordBusinessAuditLog(input: {
+  businessId: string | null | undefined
+  actorUserId?: string | null
+  actorName?: string | null
+  actorPhone?: string | null
+  actorRole?: string
+  action: AuditActionType | string
+  entityType: AuditEntityType | string
+  entityId?: string | null
+  summaryFa: string
+  metadata?: Record<string, unknown> | null
+  ipAddress?: string | null
+}): Promise<BusinessAuditLogRecord | null> {
+  if (!input.businessId) return null
+
+  try {
+    let resolvedRole = input.actorRole || 'ADMIN'
+    let resolvedName = input.actorName || null
+
+    if (input.actorUserId && (!input.actorRole || !input.actorName)) {
+      const member = await getMemberRoleInBusiness(input.businessId, input.actorUserId)
+      if (member) {
+        if (!input.actorRole) resolvedRole = member.role
+        if (!resolvedName && member.displayName) resolvedName = member.displayName
+      }
+    }
+
+    const cleanMeta = sanitizeMetadata(input.metadata)
+    const summaryFa = input.summaryFa.trim().slice(0, 400)
+
+    if (!(await isDatabaseReady())) {
+      const row: BusinessAuditLogRecord = {
+        id: crypto.randomUUID(),
+        businessId: input.businessId,
+        actorUserId: input.actorUserId ?? null,
+        actorName: resolvedName,
+        actorPhone: input.actorPhone ?? null,
+        actorRole: resolvedRole,
+        action: input.action,
+        entityType: input.entityType,
+        entityId: input.entityId ?? null,
+        summaryFa,
+        metadata: cleanMeta,
+        ipAddress: input.ipAddress ?? null,
+        createdAt: new Date(),
+      }
+      const list = getAuditMemList()
+      list.unshift(row)
+      if (list.length > 5000) list.length = 5000
+      return row
+    }
+
+    const created = await prisma.businessAuditLog.create({
+      data: {
+        businessId: input.businessId,
+        actorUserId: input.actorUserId ?? null,
+        actorName: resolvedName,
+        actorPhone: input.actorPhone ?? null,
+        actorRole: resolvedRole,
+        action: input.action,
+        entityType: input.entityType,
+        entityId: input.entityId ?? null,
+        summaryFa,
+        metadataJson: cleanMeta ? (cleanMeta as Prisma.InputJsonValue) : undefined,
+        ipAddress: input.ipAddress ?? null,
+      },
+    })
+
+    return {
+      id: created.id,
+      businessId: created.businessId,
+      actorUserId: created.actorUserId,
+      actorName: created.actorName,
+      actorPhone: created.actorPhone,
+      actorRole: created.actorRole,
+      action: created.action,
+      entityType: created.entityType,
+      entityId: created.entityId,
+      summaryFa: created.summaryFa,
+      metadata:
+        created.metadataJson && typeof created.metadataJson === 'object'
+          ? (created.metadataJson as Record<string, unknown>)
+          : null,
+      ipAddress: created.ipAddress,
+      createdAt: created.createdAt,
+    }
+  } catch (err) {
+    console.warn('[audit] failed to record audit log:', err)
+    return null
+  }
+}
+
+export async function listBusinessAuditLogs(params: {
+  businessId: string
+  userId: string
+  entityType?: string | null
+  action?: string | null
+  q?: string | null
+  fromDate?: Date | null
+  toDate?: Date | null
+  limit?: number
+}): Promise<{
+  logs?: BusinessAuditLogRecord[]
+  totalCount?: number
+  myRole?: string
+  error?: string
+  status?: number
+}> {
+  const member = await requireBusinessRole(params.businessId, params.userId, [
+    'OWNER',
+    'ADMIN',
+    'BRANCH_MANAGER',
+    'STAFF',
+  ])
+  if (!member) {
+    return { error: 'دسترسی غیرمجاز به گزارش فعالیت‌های کسب‌وکار.', status: 403 }
+  }
+
+  const limit = Math.min(Math.max(params.limit ?? 100, 1), 300)
+  const searchLower = params.q?.trim().toLowerCase() || ''
+
+  if (!(await isDatabaseReady())) {
+    const filtered = getAuditMemList().filter((item) => {
+      if (item.businessId !== params.businessId) return false
+      if (params.entityType && item.entityType !== params.entityType) return false
+      if (params.action && item.action !== params.action) return false
+      if (params.fromDate && item.createdAt < params.fromDate) return false
+      if (params.toDate && item.createdAt > params.toDate) return false
+      if (searchLower) {
+        const hay = [
+          item.summaryFa,
+          item.actorName || '',
+          item.actorPhone || '',
+          item.action,
+          item.entityType,
+          item.entityId || '',
+        ]
+          .join(' ')
+          .toLowerCase()
+        if (!hay.includes(searchLower)) return false
+      }
+      return true
+    })
+
+    return {
+      logs: filtered.slice(0, limit),
+      totalCount: filtered.length,
+      myRole: member.role,
+    }
+  }
+
+  const where: Prisma.BusinessAuditLogWhereInput = {
+    businessId: params.businessId,
+    ...(params.entityType ? { entityType: params.entityType } : {}),
+    ...(params.action ? { action: params.action } : {}),
+    ...(params.fromDate || params.toDate
+      ? {
+          createdAt: {
+            ...(params.fromDate ? { gte: params.fromDate } : {}),
+            ...(params.toDate ? { lte: params.toDate } : {}),
+          },
+        }
+      : {}),
+    ...(searchLower
+      ? {
+          OR: [
+            { summaryFa: { contains: searchLower, mode: 'insensitive' } },
+            { actorName: { contains: searchLower, mode: 'insensitive' } },
+            { actorPhone: { contains: searchLower } },
+            { action: { contains: searchLower, mode: 'insensitive' } },
+          ],
+        }
+      : {}),
+  }
+
+  const [rows, totalCount] = await Promise.all([
+    prisma.businessAuditLog.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+    }),
+    prisma.businessAuditLog.count({ where }),
+  ])
+
+  return {
+    logs: rows.map((r) => ({
+      id: r.id,
+      businessId: r.businessId,
+      actorUserId: r.actorUserId,
+      actorName: r.actorName,
+      actorPhone: r.actorPhone,
+      actorRole: r.actorRole,
+      action: r.action,
+      entityType: r.entityType,
+      entityId: r.entityId,
+      summaryFa: r.summaryFa,
+      metadata:
+        r.metadataJson && typeof r.metadataJson === 'object'
+          ? (r.metadataJson as Record<string, unknown>)
+          : null,
+      ipAddress: r.ipAddress,
+      createdAt: r.createdAt,
+    })),
+    totalCount,
+    myRole: member.role,
+  }
+}

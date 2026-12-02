@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { getSessionFromRequest } from '@/lib/auth/session'
 import { createClientNote, listNotesForBusiness } from '@/lib/notes/repository'
+import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
 
 const checklistItemSchema = z.object({
   id: z.string().trim().max(80).optional(),
@@ -87,5 +88,25 @@ export async function POST(req: NextRequest) {
   if (result.error) {
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
   }
+
+  if (result.note) {
+    await recordBusinessAuditLog({
+      businessId: d.businessId,
+      actorUserId: session.id,
+      actorName: session.name ?? null,
+      actorPhone: session.phoneNumber,
+      action: 'NOTE_CREATED',
+      entityType: 'CLIENT_NOTE',
+      entityId: result.note.id,
+      // Keep note text/title private for AUTHOR_ONLY notes
+      summaryFa:
+        result.note.visibility === 'AUTHOR_ONLY'
+          ? 'ثبت یادداشت خصوصی پروندهٔ مشتری'
+          : `ثبت یادداشت پروندهٔ مشتری «${d.title.slice(0, 40)}»`,
+      metadata: { visibility: result.note.visibility },
+      ipAddress: extractRequestIp(req),
+    })
+  }
+
   return NextResponse.json({ success: true, note: result.note }, { status: 201 })
 }
