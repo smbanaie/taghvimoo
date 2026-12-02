@@ -3,7 +3,19 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import Image from 'next/image'
-import { Calendar, Check, ChevronLeft, Clock, MapPin, ShieldAlert, User } from 'lucide-react'
+import {
+  Calendar,
+  Check,
+  ChevronLeft,
+  Clock,
+  Copy,
+  MapPin,
+  MessageSquareText,
+  Phone,
+  ShieldAlert,
+  User,
+  Users,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { JalaliDatePicker } from '@/components/ui/jalali-date-picker'
 import {
@@ -160,6 +172,17 @@ export default function PublicBookingPage({
   const [rescheduleTime, setRescheduleTime] = useState('11:00')
   const [rescheduleReason, setRescheduleReason] = useState('')
   const [rescheduleNotice, setRescheduleNotice] = useState<string | null>(null)
+  const [copiedLink, setCopiedLink] = useState(false)
+
+  const handleCopyShareLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href)
+      setCopiedLink(true)
+      setTimeout(() => setCopiedLink(false), 2200)
+    } catch {
+      setCopiedLink(false)
+    }
+  }
 
   useEffect(() => {
     let active = true
@@ -479,6 +502,14 @@ export default function PublicBookingPage({
     : null
   const activeStep = step === 'event' ? 0 : step === 'date' ? 1 : 2
   const activeBranch = branches.find((b) => b.id === selectedBranchId)
+  const visibleBranchStaff = useMemo(() => {
+    if (!selectedBranchId) return staffList
+    return staffList.filter((s) => !s.branchId || s.branchId === selectedBranchId)
+  }, [staffList, selectedBranchId])
+  const selectedStaffRecord = useMemo(
+    () => staffList.find((s) => s.id === selectedStaffId) ?? null,
+    [staffList, selectedStaffId],
+  )
 
   if (pageError) {
     return (
@@ -498,107 +529,254 @@ export default function PublicBookingPage({
   }
 
   return (
-    <div className="min-h-screen bg-[#FAFAF8] text-slate-900" data-testid="public-booking-page">
-      <header className="border-b border-slate-200/70 bg-white/85 backdrop-blur">
-        <div className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between px-4 sm:px-6">
-          <a href="/" className="flex items-center gap-2.5">
+    <div className="min-h-screen bg-slate-50 text-slate-900" data-testid="public-booking-page">
+      <header className="border-b border-slate-200/80 bg-white/90 backdrop-blur">
+        <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-8 px-4 sm:px-6">
+          <a href="/" className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
             <span className="grid h-9 w-9 place-items-center rounded-xl bg-primary text-sm font-bold text-white">
               ت
             </span>
-            <span className="text-base font-bold">
+            <span className="text-base font-bold text-slate-900">
               time-table<span className="text-primary">.ir</span>
             </span>
           </a>
-          <span className="text-xs font-medium text-slate-500" dir="ltr">
-            @{username}
-          </span>
+
+          <nav className="hidden items-center gap-6 text-sm font-medium text-slate-600 sm:flex">
+            <a href="/" className="transition-colors hover:text-slate-900 hover:underline whitespace-nowrap shrink-0">
+              کسب‌وکارها
+            </a>
+            <a href="/account/inbox" className="transition-colors hover:text-slate-900 hover:underline whitespace-nowrap shrink-0">
+              پیام‌های من
+            </a>
+          </nav>
+
+          <div className="flex items-center gap-3 shrink-0">
+            <span className="hidden font-mono text-xs font-medium text-slate-500 sm:inline" dir="ltr">
+              @{username}
+            </span>
+            <a
+              href="/account"
+              className="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              نوبت‌های من
+            </a>
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 sm:py-10">
-        {/* Custom or Preset Hero Header Banner */}
-        <div
+      <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+        {/* Custom or Preset Hero Header Banner — measured dark scrim keeps all text readable inside banner bounds */}
+        <section
           data-testid="business-header-banner"
-          className={`relative mb-6 overflow-hidden rounded-3xl bg-gradient-to-br ${host.gradientClass} text-white`}
+          className={`relative mb-6 flex min-h-[240px] flex-col justify-end overflow-hidden rounded-3xl bg-slate-900 bg-gradient-to-br ${host.gradientClass} text-white sm:min-h-[270px]`}
         >
           {host.headerImageUrl && (
-            <div className="relative h-44 w-full sm:h-56">
+            <>
               <Image
                 src={host.headerImageUrl}
                 alt={host.name}
                 fill
                 priority
-                sizes="(max-width: 1024px) 100vw, 1024px"
+                sizes="(max-width: 1200px) 100vw, 1152px"
                 referrerPolicy="no-referrer"
                 className="object-cover"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/35 to-transparent" />
-            </div>
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-950/60 to-slate-950/20"
+              />
+            </>
           )}
-          <div className={host.headerImageUrl ? 'p-6 sm:p-8 -mt-20 relative z-10' : 'p-6 sm:p-8'}>
-            <p className="text-xs font-medium text-white/80">{host.title}</p>
-            <h1 className="mt-1 text-2xl font-bold sm:text-3xl">{host.name}</h1>
-            {host.bio && (
-              <p className="mt-2 max-w-2xl text-sm leading-6 text-white/85">{host.bio}</p>
-            )}
-          </div>
-        </div>
 
-        <div className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_32px_64px_-40px_rgba(15,23,42,0.35)] lg:grid lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
-          <aside className="border-b border-slate-100 bg-slate-50/70 p-6 sm:p-8 lg:border-b-0 lg:border-l">
-            {activeBranch && (
-              <div className="mb-5 rounded-2xl border border-slate-200/80 bg-white p-3.5 text-xs">
-                <p className="flex items-center gap-1.5 font-bold text-slate-800">
-                  <MapPin className="h-3.5 w-3.5 text-primary" aria-hidden />
-                  {activeBranch.name} ({activeBranch.city})
-                </p>
-                {activeBranch.address && (
-                  <p className="mt-1 leading-5 text-slate-500">{activeBranch.address}</p>
+          <div className="relative z-10 flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-end sm:p-8">
+            <div className="flex items-start gap-4 min-w-0">
+              <div className="hidden h-14 w-14 shrink-0 place-items-center rounded-2xl border border-white/25 bg-white/15 text-xl font-bold text-white backdrop-blur-md sm:grid">
+                {host.name.trim().charAt(0) || 'ت'}
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-200">
+                  <span>{host.title}</span>
+                  {activeBranch && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {activeBranch.city}
+                        {activeBranch.neighborhood ? `، ${activeBranch.neighborhood}` : ''}
+                      </span>
+                    </>
+                  )}
+                  {visibleBranchStaff.length > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">
+                        {toPersianDigits(String(visibleBranchStaff.length))} متخصص فعال
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-white text-balance sm:text-3xl">
+                  {host.name}
+                </h1>
+
+                {host.bio && (
+                  <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-100">
+                    {host.bio}
+                  </p>
                 )}
               </div>
-            )}
-
-            <div className="space-y-1.5 text-sm">
-              <p className="flex items-center gap-2 font-medium text-slate-800">
-                <Clock className="h-4 w-4 text-slate-400" aria-hidden />
-                {event
-                  ? `${toPersianDigits(String(event.durationMinutes))} دقیقه · ${event.titleFa}`
-                  : 'انتخاب خدمت'}
-              </p>
-              <p className="flex items-center gap-2 text-slate-500">
-                <Calendar className="h-4 w-4 text-slate-400" aria-hidden />
-                {jalaliDisplay
-                  ? selectedSlot
-                    ? `${jalaliDisplay} · ساعت ${toPersianDigits(selectedSlot.label)}`
-                    : jalaliDisplay
-                  : 'تاریخ هنوز انتخاب نشده'}
-              </p>
             </div>
 
-            <ol className="mt-6 space-y-3 border-t border-slate-200/70 pt-5 text-xs">
-              {STEP_LABELS.map((label, index) => (
-                <li key={label} className="flex items-center gap-2.5">
-                  <span
-                    className={`grid h-6 w-6 place-items-center rounded-full text-[11px] font-bold ${
-                      index < activeStep
-                        ? 'bg-primary text-white'
-                        : index === activeStep
-                          ? 'bg-primary/10 text-primary ring-1 ring-primary/20'
-                          : 'bg-white text-slate-400 ring-1 ring-slate-200'
-                    }`}
-                  >
-                    {index < activeStep ? '✓' : index + 1}
-                  </span>
-                  <span
-                    className={
-                      index === activeStep ? 'font-semibold text-slate-900' : 'text-slate-500'
-                    }
-                  >
-                    {label}
-                  </span>
-                </li>
-              ))}
-            </ol>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleCopyShareLink}
+                data-testid="copy-business-link-btn"
+                className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/25 bg-white/15 px-3.5 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-white/25 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+              >
+                {copiedLink ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-300" aria-hidden />
+                    لینک کپی شد
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" aria-hidden />
+                    اشتراک‌گذاری صفحه
+                  </>
+                )}
+              </button>
+              <a
+                href="/account/inbox"
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-3.5 text-xs font-semibold text-slate-900 transition hover:bg-slate-100 whitespace-nowrap shrink-0"
+              >
+                <MessageSquareText className="h-3.5 w-3.5 text-primary" aria-hidden />
+                گفتگو با کسب‌وکار
+              </a>
+            </div>
+          </div>
+        </section>
+
+        <div className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_28px_56px_-36px_rgba(15,23,42,0.28)] lg:grid lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]">
+          <aside className="flex flex-col justify-between gap-6 border-b border-slate-100 bg-slate-50/70 p-6 sm:p-7 lg:border-b-0 lg:border-l">
+            <div className="space-y-5">
+              {/* Stepper at top of sidebar for instant orientation */}
+              <ol className="space-y-3 text-xs">
+                {STEP_LABELS.map((label, index) => (
+                  <li key={label} className="flex items-center gap-2.5">
+                    <span
+                      className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-bold ${
+                        index < activeStep
+                          ? 'bg-primary text-white'
+                          : index === activeStep
+                            ? 'bg-primary/15 text-primary ring-1 ring-primary/30'
+                            : 'bg-white text-slate-400 ring-1 ring-slate-200'
+                      }`}
+                    >
+                      {index < activeStep ? '✓' : toPersianDigits(String(index + 1))}
+                    </span>
+                    <span
+                      className={
+                        index === activeStep
+                          ? 'font-bold text-slate-900'
+                          : index < activeStep
+                            ? 'font-medium text-slate-700'
+                            : 'text-slate-500'
+                      }
+                    >
+                      {label}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+
+              {/* Live selection summary — only shows real chosen details */}
+              {(event || jalaliDisplay) && (
+                <div className="space-y-2 border-t border-slate-200/70 pt-4 text-xs">
+                  <p className="font-semibold text-slate-500">خلاصهٔ انتخاب شما</p>
+                  {event && (
+                    <div className="flex items-start gap-2 font-semibold text-slate-900">
+                      <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+                      <div>
+                        <p>{event.titleFa}</p>
+                        <p className="mt-0.5 font-normal text-slate-500 tabular-nums">
+                          {toPersianDigits(String(event.durationMinutes))} دقیقه ·{' '}
+                          {event.priceLabel ?? 'رایگان'}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                  {selectedStaffRecord && (
+                    <p className="flex items-center gap-2 text-slate-700">
+                      <User className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+                      {selectedStaffRecord.displayName}
+                    </p>
+                  )}
+                  {jalaliDisplay && (
+                    <p className="flex items-center gap-2 text-slate-700 tabular-nums">
+                      <Calendar className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+                      {selectedSlot
+                        ? `${jalaliDisplay} · ساعت ${toPersianDigits(selectedSlot.label)}`
+                        : jalaliDisplay}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Active branch card with clickable phone */}
+              {activeBranch && (
+                <div className="border-t border-slate-200/70 pt-4 text-xs">
+                  <p className="flex items-center gap-1.5 font-bold text-slate-900">
+                    <MapPin className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+                    {activeBranch.name} ({activeBranch.city})
+                  </p>
+                  {activeBranch.address && (
+                    <p className="mt-1.5 leading-5 text-slate-600">{activeBranch.address}</p>
+                  )}
+                  {activeBranch.phone && (
+                    <a
+                      href={`tel:${activeBranch.phone}`}
+                      dir="ltr"
+                      className="mt-2 inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-primary hover:underline"
+                    >
+                      <Phone className="h-3 w-3" aria-hidden />
+                      {activeBranch.phone}
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {/* Specialists preview so visitors immediately see real staff */}
+              {visibleBranchStaff.length > 0 && (
+                <div className="border-t border-slate-200/70 pt-4 text-xs">
+                  <p className="mb-2.5 flex items-center gap-1.5 font-bold text-slate-800">
+                    <Users className="h-3.5 w-3.5 text-primary" aria-hidden />
+                    تیم متخصصان ({toPersianDigits(String(visibleBranchStaff.length))})
+                  </p>
+                  <div className="space-y-2">
+                    {visibleBranchStaff.slice(0, 4).map((st) => (
+                      <div key={st.id} className="flex items-center gap-2.5">
+                        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-slate-200/80 text-[11px] font-bold text-slate-700">
+                          {st.displayName.trim().charAt(0)}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-slate-800">{st.displayName}</p>
+                          {st.specialtyTitle && (
+                            <p className="truncate text-[11px] text-slate-500">
+                              {st.specialtyTitle}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <p className="border-t border-slate-200/70 pt-4 text-[11px] leading-5 text-slate-500">
+              تمامی ساعت‌ها بر اساس وقت رسمی تهران محاسبه و بلافاصله پس از ثبت تایید می‌شوند.
+            </p>
           </aside>
 
           <section className="p-6 sm:p-8">
@@ -785,29 +963,65 @@ export default function PublicBookingPage({
                             key={ev.id}
                             type="button"
                             onClick={() => handleSelectEvent(ev.id)}
-                            className="flex w-full items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 text-right transition hover:border-primary/40 hover:bg-slate-50/70 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/20"
+                            className="group flex w-full items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 text-right transition duration-150 hover:border-primary/50 hover:bg-slate-50/70 hover:shadow-sm focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/20"
                             data-testid={`event-${ev.id}`}
                           >
-                            <span className="flex w-full items-center justify-between gap-4">
-                              <span className="flex items-center gap-3">
-                                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
-                                  <Calendar className="h-5 w-5" aria-hidden />
+                            <span className="block min-w-0 flex-1">
+                              <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <span
+                                  className="text-sm font-bold text-slate-900 sm:text-base"
+                                  data-testid="event-item-title"
+                                >
+                                  {ev.titleFa}
                                 </span>
+                                {ev.requiresApproval && (
+                                  <span className="text-[11px] font-medium text-amber-700">
+                                    · نیازمند تایید مدیر
+                                  </span>
+                                )}
+                              </span>
+
+                              {ev.description && (
+                                <span className="mt-1 line-clamp-2 block text-xs leading-5 text-slate-600">
+                                  {ev.description}
+                                </span>
+                              )}
+
+                              <span className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500 tabular-nums">
+                                <span className="inline-flex items-center gap-1">
+                                  <Clock className="h-3.5 w-3.5 text-slate-400" aria-hidden />
+                                  {toPersianDigits(String(ev.durationMinutes))} دقیقه
+                                </span>
+                                {(ev.capacity ?? 1) > 1 && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span>ظرفیت {toPersianDigits(String(ev.capacity))} نفر</span>
+                                  </>
+                                )}
+                                <span aria-hidden="true">·</span>
                                 <span>
-                                  <span
-                                    className="block text-sm font-semibold text-slate-900"
-                                    data-testid="event-item-title"
-                                  >
-                                    {ev.titleFa}
-                                  </span>
-                                  <span className="mt-0.5 block text-xs font-normal text-slate-500 tabular-nums">
-                                    {toPersianDigits(String(ev.durationMinutes))} دقیقه ·{' '}
-                                    {ev.priceLabel ?? 'رایگان'}
-                                    {ev.requiresApproval ? ' · نیازمند تایید مدیر' : ''}
-                                  </span>
+                                  {ev.allowOnline !== false && ev.allowCash !== false
+                                    ? 'پرداخت آنلاین یا نقدی'
+                                    : ev.allowOnline !== false
+                                      ? 'پرداخت آنلاین'
+                                      : 'پرداخت نقدی در محل'}
                                 </span>
                               </span>
-                              <ChevronLeft className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+                            </span>
+
+                            <span className="flex items-center gap-3 shrink-0">
+                              <span className="block text-left">
+                                <span className="block text-sm font-bold text-slate-900 tabular-nums">
+                                  {ev.priceLabel ?? 'رایگان'}
+                                </span>
+                                <span className="mt-0.5 block text-[11px] font-medium text-primary">
+                                  انتخاب زمان
+                                </span>
+                              </span>
+                              <ChevronLeft
+                                className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:-translate-x-0.5 group-hover:text-primary"
+                                aria-hidden
+                              />
                             </span>
                           </button>
                         ))}

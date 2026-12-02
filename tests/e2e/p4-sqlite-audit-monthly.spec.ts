@@ -424,4 +424,25 @@ test.describe('Phase P4 — Dual DB (SQLite/PG18), Business Audit Logs & Monthly
       await adminCtx.close()
     }
   })
+
+  test('Public business storefront keeps hero bio strictly inside banner scrim and shows staff preview & copy link', async ({
+    page,
+  }) => {
+    await page.goto('/barbershop-farsi')
+    const banner = page.locator('[data-testid="business-header-banner"]')
+    await expect(banner).toBeVisible()
+    await expect(banner).toContainText('استودیو پیرایش و زیبایی فرشته')
+
+    const bio = banner.locator('p').last()
+    await expect(bio).toBeVisible()
+    const [bannerBox, bioBox] = await Promise.all([banner.boundingBox(), bio.boundingBox()])
+    expect(bannerBox).toBeTruthy()
+    expect(bioBox).toBeTruthy()
+    expect(bioBox!.y + bioBox!.height).toBeLessThanOrEqual(
+      bannerBox!.y + bannerBox!.height + 2,
+    )
+
+    await expect(page.locator('[data-testid="copy-business-link-btn"]')).toBeVisible()
+    await expect(page.locator('[data-testid="event-item-title"]').first()).toBeVisible()
+  })
 })
