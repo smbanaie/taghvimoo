@@ -4,7 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { getSessionFromRequest, isSuperAdminSession } from '@/lib/auth/session'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 import { toPersianDigits } from '@/lib/jalali/adapter'
 import {
   DEFAULT_PLATFORM_FEE_BPS,
@@ -15,6 +15,7 @@ import {
 import { BUSINESS_CATEGORIES, PRESET_HEADER_THEMES } from '@/lib/tenants/presets'
 import {
   bulkUpdateEarlyBusinessFeePolicy,
+  getBusinessById,
   listAllBusinessesForSuperAdmin,
   moderateBusinessBySuperAdmin,
 } from '@/lib/tenants/repository'
@@ -45,6 +46,11 @@ function addUtcYears(base: Date, years: number): Date {
   const d = new Date(base.getTime())
   d.setUTCFullYear(d.getUTCFullYear() + years)
   return d
+}
+
+function formatPctFa(bps: number): string {
+  const pct = Number((bps / 100).toFixed(2))
+  return toPersianDigits(String(pct))
 }
 
 function resolveFeePolicyInput(input: {
@@ -178,6 +184,13 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: feeResolved.error }, { status: 400 })
   }
 
+  const previous = await getBusinessById(parsed.data.businessId)
+  if (!previous) {
+    return NextResponse.json({ error: 'کسب‌وکار یافت نشد.' }, { status: 404 })
+  }
+
+  const previousEffectiveFeeBps = resolveEffectivePlatformFeeBps(previous)
+
   const updated = await moderateBusinessBySuperAdmin(parsed.data.businessId, {
     ...(parsed.data.isPublic !== undefined ? { isPublic: parsed.data.isPublic } : {}),
     ...(parsed.data.status !== undefined ? { status: parsed.data.status } : {}),
@@ -196,26 +209,72 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: 'کسب‌وکار یافت نشد.' }, { status: 404 })
   }
 
+  const adminName = session.name ?? 'مدیر ارشد پلتفرم'
+
   if (feeResolved.hasFeeChange) {
-    const pctLabel = toPersianDigits(String(Number((updated.platformFeeRateBps / 100).toFixed(2))))
-    await recordBusinessAuditLog({
+    const previousFeePercent = Number((previousEffectiveFeeBps / 100).toFixed(2))
+    const newFeePercent = Number((updated.platformFeeRateBps / 100).toFixed(2))
+    const feeChangePercent = Number((newFeePercent - previousFeePercent).toFixed(2))
+    const prevPctLabel = formatPctFa(previousEffectiveFeeBps)
+    const nextPctLabel = formatPctFa(updated.platformFeeRateBps)
+
+    await dispatchDomainEvent({
       businessId: updated.id,
       actorUserId: session.id,
-      actorName: session.name ?? 'مدیر ارشد پلتفرم',
+      actorName: adminName,
       actorPhone: session.phoneNumber,
       actorRole: 'SUPER_ADMIN',
       action: 'PLATFORM_FEE_POLICY_UPDATED',
       entityType: 'BUSINESS',
       entityId: updated.id,
-      summaryFa: `تنظیم کارمزد پلتفرم به ${pctLabel}٪ توسط مدیر سیستم${
+      summaryFa: `تغییر کارمزد پلتفرم از ${prevPctLabel}٪ به ${nextPctLabel}٪ توسط ${adminName} برای کسب‌وکار «${updated.name}»${
         updated.platformFeeNote ? ` (${updated.platformFeeNote})` : ''
       }`,
       metadata: {
+        businessId: updated.id,
+        businessName: updated.name,
+        previousFeeBps: previousEffectiveFeeBps,
+        newFeeBps: updated.platformFeeRateBps,
+        previousFeePercent,
+        newFeePercent,
+        feeChangePercent,
         platformFeeRateBps: updated.platformFeeRateBps,
         platformFeeExpiresAt: updated.platformFeeExpiresAt
           ? updated.platformFeeExpiresAt.toISOString()
           : null,
         platformFeeNote: updated.platformFeeNote ?? null,
+        adminUserId: session.id,
+        adminName,
+        adminPhone: session.phoneNumber,
+      },
+      ipAddress: extractRequestIp(req),
+    })
+  }
+
+  if (
+    (parsed.data.isPublic !== undefined && parsed.data.isPublic !== previous.isPublic) ||
+    (parsed.data.status !== undefined && parsed.data.status !== previous.status)
+  ) {
+    const statusLabel = updated.status === 'ACTIVE' ? 'فعال' : 'تعلیق'
+    const visibilityLabel = updated.isPublic ? 'عمومی' : 'خصوصی'
+    await dispatchDomainEvent({
+      businessId: updated.id,
+      actorUserId: session.id,
+      actorName: adminName,
+      actorPhone: session.phoneNumber,
+      actorRole: 'SUPER_ADMIN',
+      action: 'BUSINESS_MODERATED',
+      entityType: 'BUSINESS',
+      entityId: updated.id,
+      summaryFa: `تغییر وضعیت مدیریتی «${updated.name}» (${statusLabel} · ${visibilityLabel}) توسط ${adminName}`,
+      metadata: {
+        businessId: updated.id,
+        previousStatus: previous.status,
+        newStatus: updated.status,
+        previousIsPublic: previous.isPublic,
+        newIsPublic: updated.isPublic,
+        adminUserId: session.id,
+        adminName,
       },
       ipAddress: extractRequestIp(req),
     })
@@ -269,6 +328,10 @@ export async function POST(req: NextRequest) {
       : `طرح تشویقی ${toPersianDigits(String(parsed.data.limit))} کسب‌وکار اول`
   const note = feeResolved.platformFeeNote ?? defaultNote
 
+  const beforeMap = new Map(
+    (await listAllBusinessesForSuperAdmin()).map((b) => [b.id, b]),
+  )
+
   const result = await bulkUpdateEarlyBusinessFeePolicy({
     limit: parsed.data.limit,
     platformFeeRateBps: targetBps,
@@ -276,22 +339,43 @@ export async function POST(req: NextRequest) {
     platformFeeNote: note,
   })
 
-  const pctLabel = toPersianDigits(String(Number((targetBps / 100).toFixed(2))))
+  const adminName = session.name ?? 'مدیر ارشد پلتفرم'
+  const newFeePercent = Number((targetBps / 100).toFixed(2))
+  const nextPctLabel = formatPctFa(targetBps)
+
   for (const bizId of result.businessIds) {
-    await recordBusinessAuditLog({
+    const prevBiz = beforeMap.get(bizId)
+    const prevBps = prevBiz ? resolveEffectivePlatformFeeBps(prevBiz) : DEFAULT_PLATFORM_FEE_BPS
+    const previousFeePercent = Number((prevBps / 100).toFixed(2))
+    const feeChangePercent = Number((newFeePercent - previousFeePercent).toFixed(2))
+    const prevPctLabel = formatPctFa(prevBps)
+    const bizName = prevBiz?.name || bizId
+
+    await dispatchDomainEvent({
       businessId: bizId,
       actorUserId: session.id,
-      actorName: session.name ?? 'مدیر ارشد پلتفرم',
+      actorName: adminName,
       actorPhone: session.phoneNumber,
       actorRole: 'SUPER_ADMIN',
       action: 'PLATFORM_FEE_POLICY_UPDATED',
       entityType: 'BUSINESS',
       entityId: bizId,
-      summaryFa: `اعمال گروهی کارمزد ${pctLabel}٪ (${note || 'تنظیم مدیر سیستم'})`,
+      summaryFa: `اعمال گروهی تغییر کارمزد پلتفرم از ${prevPctLabel}٪ به ${nextPctLabel}٪ توسط ${adminName} برای «${bizName}» (${note || 'تنظیم مدیر سیستم'})`,
       metadata: {
+        businessId: bizId,
+        businessName: bizName,
+        previousFeeBps: prevBps,
+        newFeeBps: targetBps,
+        previousFeePercent,
+        newFeePercent,
+        feeChangePercent,
         platformFeeRateBps: targetBps,
         platformFeeExpiresAt: targetExpiresAt ? targetExpiresAt.toISOString() : null,
+        platformFeeNote: note ?? null,
         campaignLimit: parsed.data.limit,
+        adminUserId: session.id,
+        adminName,
+        adminPhone: session.phoneNumber,
       },
       ipAddress: extractRequestIp(req),
     })

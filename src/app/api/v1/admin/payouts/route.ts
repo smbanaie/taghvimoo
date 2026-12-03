@@ -6,6 +6,7 @@ import {
   listPayoutsAndStatsForAdmin,
   reviewPayoutForAdmin,
 } from '@/lib/finance/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
 const reviewSchema = z.object({
   payoutId: z.string().trim().min(1),
@@ -47,6 +48,33 @@ export async function PATCH(req: NextRequest) {
   })
   if (result.error) {
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
+  }
+
+  if (result.payout?.businessId) {
+    const adminName = session.name ?? 'مدیر ارشد پلتفرم'
+    await dispatchDomainEvent({
+      businessId: result.payout.businessId,
+      actorUserId: session.id,
+      actorName: adminName,
+      actorPhone: session.phoneNumber,
+      actorRole: 'SUPER_ADMIN',
+      action: parsed.data.decision === 'PAID' ? 'PAYOUT_APPROVED' : 'PAYOUT_REJECTED',
+      entityType: 'FINANCE',
+      entityId: result.payout.id,
+      summaryFa:
+        parsed.data.decision === 'PAID'
+          ? `تایید و پرداخت درخواست تسویه ${result.payout.amountToman.toLocaleString('fa-IR')} تومان توسط ${adminName}`
+          : `رد درخواست تسویه ${result.payout.amountToman.toLocaleString('fa-IR')} تومان توسط ${adminName}`,
+      metadata: {
+        businessId: result.payout.businessId,
+        payoutId: result.payout.id,
+        amountToman: result.payout.amountToman,
+        decision: parsed.data.decision,
+        adminUserId: session.id,
+        adminName,
+      },
+      ipAddress: extractRequestIp(req),
+    })
   }
 
   return NextResponse.json({ success: true, payout: result.payout })

@@ -5,7 +5,12 @@
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { isDatabaseReady } from '@/lib/auth/session-helpers'
-import { getMemberRoleInBusiness, requireBusinessRole } from '@/lib/tenants/repository'
+import {
+  getBusinessById,
+  getMemberRoleInBusiness,
+  listAllBusinessesForSuperAdmin,
+  requireBusinessRole,
+} from '@/lib/tenants/repository'
 import type { AuditActionType, AuditEntityType, BusinessAuditLogRecord } from './types'
 
 const globalForAudit = globalThis as unknown as {
@@ -38,7 +43,7 @@ function sanitizeMetadata(meta?: Record<string, unknown> | null): Record<string,
     // Never log secrets, tokens, passwords, or private intake payloads
     if (/secret|token|password|otp|answer/i.test(k)) continue
     if (typeof v === 'string') {
-      out[k] = v.slice(0, 200)
+      out[k] = v.slice(0, 300)
     } else if (typeof v === 'number' || typeof v === 'boolean' || v === null) {
       out[k] = v
     } else if (Array.isArray(v)) {
@@ -255,3 +260,124 @@ export async function listBusinessAuditLogs(params: {
     myRole: member.role,
   }
 }
+
+export async function listAllEventsForSuperAdmin(params: {
+  businessId?: string | null
+  entityType?: string | null
+  action?: string | null
+  q?: string | null
+  fromDate?: Date | null
+  toDate?: Date | null
+  limit?: number
+}): Promise<{
+  events: BusinessAuditLogRecord[]
+  totalCount: number
+}> {
+  const limit = Math.min(Math.max(params.limit ?? 150, 1), 300)
+  const searchLower = params.q?.trim().toLowerCase() || ''
+
+  if (!(await isDatabaseReady())) {
+    const allBiz = await listAllBusinessesForSuperAdmin()
+    const bizNameMap = new Map(allBiz.map((b) => [b.id, b.name]))
+
+    const filtered = getAuditMemList().filter((item) => {
+      if (params.businessId && item.businessId !== params.businessId) return false
+      if (params.entityType && item.entityType !== params.entityType) return false
+      if (params.action && item.action !== params.action) return false
+      if (params.fromDate && item.createdAt < params.fromDate) return false
+      if (params.toDate && item.createdAt > params.toDate) return false
+      if (searchLower) {
+        const bName = bizNameMap.get(item.businessId) || ''
+        const hay = [
+          bName,
+          item.businessId,
+          item.summaryFa,
+          item.actorName || '',
+          item.actorPhone || '',
+          item.action,
+          item.entityType,
+          item.entityId || '',
+        ]
+          .join(' ')
+          .toLowerCase()
+        if (!hay.includes(searchLower)) return false
+      }
+      return true
+    })
+
+    return {
+      events: filtered.slice(0, limit).map((item) => ({
+        ...item,
+        businessName: bizNameMap.get(item.businessId) || item.businessId,
+      })),
+      totalCount: filtered.length,
+    }
+  }
+
+  const where: Prisma.BusinessAuditLogWhereInput = {
+    ...(params.businessId ? { businessId: params.businessId } : {}),
+    ...(params.entityType ? { entityType: params.entityType } : {}),
+    ...(params.action ? { action: params.action } : {}),
+    ...(params.fromDate || params.toDate
+      ? {
+          createdAt: {
+            ...(params.fromDate ? { gte: params.fromDate } : {}),
+            ...(params.toDate ? { lte: params.toDate } : {}),
+          },
+        }
+      : {}),
+    ...(searchLower
+      ? {
+          OR: [
+            { summaryFa: { contains: searchLower, mode: 'insensitive' } },
+            { actorName: { contains: searchLower, mode: 'insensitive' } },
+            { actorPhone: { contains: searchLower } },
+            { action: { contains: searchLower, mode: 'insensitive' } },
+            { businessId: { contains: searchLower } },
+          ],
+        }
+      : {}),
+  }
+
+  const [rows, totalCount] = await Promise.all([
+    prisma.businessAuditLog.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+      include: { business: { select: { name: true } } },
+    }),
+    prisma.businessAuditLog.count({ where }),
+  ])
+
+  const fallbackBizNames = new Map<string, string>()
+  for (const row of rows) {
+    if (!row.business?.name && !fallbackBizNames.has(row.businessId)) {
+      const b = await getBusinessById(row.businessId)
+      if (b) fallbackBizNames.set(row.businessId, b.name)
+    }
+  }
+
+  return {
+    events: rows.map((r) => ({
+      id: r.id,
+      businessId: r.businessId,
+      businessName: r.business?.name || fallbackBizNames.get(r.businessId) || r.businessId,
+      actorUserId: r.actorUserId,
+      actorName: r.actorName,
+      actorPhone: r.actorPhone,
+      actorRole: r.actorRole,
+      action: r.action,
+      entityType: r.entityType,
+      entityId: r.entityId,
+      summaryFa: r.summaryFa,
+      metadata:
+        r.metadataJson && typeof r.metadataJson === 'object'
+          ? (r.metadataJson as Record<string, unknown>)
+          : null,
+      ipAddress: r.ipAddress,
+      createdAt: r.createdAt,
+    })),
+    totalCount,
+  }
+}
+

@@ -8,7 +8,7 @@ import {
   createAvailabilityForHost,
   listAvailabilityForHost,
 } from '@/lib/availability/repository'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 import { listBusinessIdsForUser } from '@/lib/tenants/repository'
 
 export async function GET() {
@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
       'BRANCH_MANAGER',
     ])
     for (const bizId of bizIds) {
-      await recordBusinessAuditLog({
+      await dispatchDomainEvent({
         businessId: bizId,
         actorUserId: session.id,
         actorName: session.name ?? null,
@@ -96,7 +96,7 @@ export async function POST(req: NextRequest) {
         entityType: 'AVAILABILITY',
         entityId: created.id,
         summaryFa: `افزودن بازهٔ کاری (${startTime} تا ${endTime})`,
-        metadata: { weekday, startTime, endTime },
+        metadata: { businessId: bizId, weekday, startTime, endTime },
         ipAddress: extractRequestIp(req),
       })
     }

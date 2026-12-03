@@ -8,6 +8,7 @@ export type AuditEntityType =
   | 'INTAKE_FORM'
   | 'BOOKING'
   | 'RESCHEDULE_REQUEST'
+  | 'PAYMENT'
   | 'COUPON'
   | 'MEMBERSHIP_PLAN'
   | 'PAYOUT'
@@ -19,6 +20,8 @@ export type AuditEntityType =
 export type AuditActionType =
   | 'BUSINESS_CREATED'
   | 'BUSINESS_UPDATED'
+  | 'BUSINESS_MODERATED'
+  | 'PLATFORM_FEE_POLICY_UPDATED'
   | 'BRANCH_CREATED'
   | 'BRANCH_UPDATED'
   | 'STAFF_ADDED'
@@ -28,27 +31,38 @@ export type AuditActionType =
   | 'SERVICE_UPDATED'
   | 'SERVICE_DELETED'
   | 'INTAKE_FIELDS_UPDATED'
+  | 'RESERVATION_CREATED'
   | 'BOOKING_APPROVED'
   | 'BOOKING_REJECTED'
   | 'BOOKING_CANCELLED'
   | 'BOOKING_RESCHEDULED'
+  | 'BOOKING_APPROVED_TELEGRAM'
+  | 'BOOKING_REJECTED_TELEGRAM'
   | 'RESCHEDULE_APPROVED'
   | 'RESCHEDULE_DECLINED'
+  | 'PAYMENT_INITIATED'
+  | 'PAYMENT_COMPLETED'
+  | 'PAYMENT_FAILED'
   | 'COUPON_CREATED'
   | 'COUPON_UPDATED'
   | 'MEMBERSHIP_PLAN_CREATED'
   | 'MEMBERSHIP_PLAN_UPDATED'
   | 'PAYOUT_REQUESTED'
+  | 'PAYOUT_APPROVED'
+  | 'PAYOUT_REJECTED'
   | 'NOTE_CREATED'
   | 'NOTE_UPDATED'
   | 'NOTE_DELETED'
   | 'CHAT_REPLY_SENT'
   | 'AVAILABILITY_UPDATED'
+  | 'HEADER_ADDED'
+  | 'HEADER_REMOVED'
   | 'HEADER_UPLOADED'
 
 export interface BusinessAuditLogRecord {
   id: string
   businessId: string
+  businessName?: string | null
   actorUserId: string | null
   actorName: string | null
   actorPhone: string | null

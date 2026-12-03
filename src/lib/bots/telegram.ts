@@ -17,7 +17,7 @@ import {
   searchPublicBusinesses,
 } from '@/lib/tenants/repository'
 import { listServicesForHost } from '@/lib/event-types/repository'
-import { recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent } from '@/lib/events/dispatcher'
 import { normalizeIranianPhone } from '@/lib/phone'
 import { createBotChannelBooking } from './channel-booking'
 import { toPersianDigits } from '@/lib/jalali/adapter'
@@ -215,7 +215,7 @@ export async function handleTelegramUpdate(
     }
 
     if (bookingBusinessId) {
-      await recordBusinessAuditLog({
+      await dispatchDomainEvent({
         businessId: bookingBusinessId,
         actorUserId: actor.id,
         actorName: actor.name,
@@ -228,6 +228,7 @@ export async function handleTelegramUpdate(
           action === 'approve'
             ? `تایید نوبت «${eventTitle}» برای ${attendeeName} از طریق ربات تلگرام`
             : `رد درخواست نوبت «${eventTitle}» برای ${attendeeName} از طریق ربات تلگرام`,
+        metadata: { businessId: bookingBusinessId, bookingId, sourceChannel: 'TELEGRAM' },
       })
     }
 

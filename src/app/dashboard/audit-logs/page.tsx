@@ -32,26 +32,32 @@ interface AuditLogItem {
 
 const ENTITY_OPTIONS = [
   { value: '', label: 'همهٔ بخش‌ها' },
-  { value: 'BUSINESS', label: 'تنظیمات کسب‌وکار' },
+  { value: 'BUSINESS', label: 'تنظیمات و کارمزد کسب‌وکار' },
   { value: 'BRANCH', label: 'شعبه‌ها' },
   { value: 'STAFF', label: 'پرسنل و متخصصان' },
   { value: 'SERVICE', label: 'خدمات و رویدادها' },
   { value: 'INTAKE_FORM', label: 'فرم اطلاعات پیش از رزرو' },
-  { value: 'BOOKING', label: 'نوبت‌ها' },
+  { value: 'BOOKING', label: 'نوبت‌ها و رزروها' },
+  { value: 'PAYMENT', label: 'پرداخت‌های آنلاین' },
   { value: 'RESCHEDULE_REQUEST', label: 'درخواست تغییر زمان' },
   { value: 'COUPON', label: 'کدهای تخفیف' },
   { value: 'MEMBERSHIP_PLAN', label: 'پلن‌های عضویت باشگاه' },
-  { value: 'PAYOUT', label: 'مالی و تسویه شبا' },
+  { value: 'PAYOUT', label: 'درخواست تسویه شبا' },
+  { value: 'FINANCE', label: 'مالی و تایید تسویه' },
+  { value: 'MEDIA', label: 'تصویر هدر صفحه' },
   { value: 'CLIENT_NOTE', label: 'یادداشت‌های خصوصی' },
   { value: 'CHAT_MESSAGE', label: 'صندوق پیام' },
   { value: 'AVAILABILITY', label: 'ساعت کار' },
 ]
 
 const ROLE_LABELS_FA: Record<string, string> = {
+  SUPER_ADMIN: 'ادمین کل پلتفرم',
   OWNER: 'مالک',
   ADMIN: 'مدیر',
   BRANCH_MANAGER: 'مدیر شعبه',
   STAFF: 'متخصص',
+  CUSTOMER: 'مشتری / کاربر',
+  CHANNEL_BOT: 'ربات / کانال',
   SYSTEM: 'سیستم',
 }
 
@@ -62,14 +68,16 @@ const ENTITY_LABELS_FA: Record<string, string> = {
   SERVICE: 'خدمت',
   INTAKE_FORM: 'فرم رزرو',
   BOOKING: 'نوبت',
+  PAYMENT: 'پرداخت آنلاین',
   RESCHEDULE_REQUEST: 'جابه‌جایی',
   COUPON: 'کد تخفیف',
   MEMBERSHIP_PLAN: 'عضویت باشگاه',
   PAYOUT: 'تسویه',
+  FINANCE: 'مالی و تسویه',
   CLIENT_NOTE: 'یادداشت',
   CHAT_MESSAGE: 'پیام',
   AVAILABILITY: 'ساعت کار',
-  MEDIA: 'تصویر',
+  MEDIA: 'تصویر هدر',
 }
 
 function formatDateTimeFa(iso: string): string {
@@ -85,6 +93,53 @@ function formatDateTimeFa(iso: string): string {
     }).format(d),
   )
   return `${jalali} · ${time}`
+}
+
+function formatAuditMetadataLine(log: AuditLogItem): string | null {
+  const meta = log.metadata || {}
+  const parts: string[] = []
+
+  if (log.action === 'PLATFORM_FEE_POLICY_UPDATED') {
+    const bizId = typeof meta.businessId === 'string' ? meta.businessId : log.businessId
+    parts.push(`شناسه کسب‌وکار: ${bizId}`)
+    const prevPct = meta.previousFeePercent
+    const nextPct = meta.newFeePercent
+    if (typeof prevPct === 'number' && typeof nextPct === 'number') {
+      parts.push(
+        `تغییر کارمزد: از ${toPersianDigits(String(prevPct))}٪ به ${toPersianDigits(String(nextPct))}٪`,
+      )
+    }
+    const adminName = typeof meta.adminName === 'string' ? meta.adminName : log.actorName
+    const adminPhone = typeof meta.adminPhone === 'string' ? meta.adminPhone : log.actorPhone
+    if (adminName) {
+      parts.push(
+        `ادمین مجری: ${adminName}${adminPhone ? ` (${toPersianDigits(adminPhone)})` : ''}`,
+      )
+    }
+    if (typeof meta.platformFeeNote === 'string' && meta.platformFeeNote) {
+      parts.push(`شرح: ${meta.platformFeeNote}`)
+    }
+  } else {
+    if (typeof meta.amountToman === 'number') {
+      parts.push(
+        `مبلغ: ${toPersianDigits(new Intl.NumberFormat('en-US').format(Math.round(meta.amountToman)))} تومان`,
+      )
+    }
+    if (typeof meta.refId === 'string' && meta.refId) {
+      parts.push(`کد پیگیری: ${meta.refId}`)
+    }
+    if (typeof meta.sourceChannel === 'string' && meta.sourceChannel) {
+      parts.push(`کانال: ${meta.sourceChannel}`)
+    }
+    if (typeof meta.duration === 'number') {
+      parts.push(`مدت: ${toPersianDigits(String(meta.duration))} دقیقه`)
+    }
+    if (typeof meta.startTime === 'string' && typeof meta.endTime === 'string') {
+      parts.push(`بازه: ${toPersianDigits(meta.startTime)} تا ${toPersianDigits(meta.endTime)}`)
+    }
+  }
+
+  return parts.length > 0 ? parts.join(' · ') : null
 }
 
 export default function BusinessAuditLogsPage() {
@@ -326,6 +381,14 @@ export default function BusinessAuditLogsPage() {
                       </td>
                       <td className="px-5 py-3.5 text-xs text-slate-800">
                         <p className="font-medium">{log.summaryFa}</p>
+                        {(() => {
+                          const detailLine = formatAuditMetadataLine(log)
+                          return detailLine ? (
+                            <p className="mt-1 text-[11px] text-slate-600 tabular-nums">
+                              {detailLine}
+                            </p>
+                          ) : null
+                        })()}
                         {log.entityId && (
                           <p className="mt-0.5 font-mono text-[10px] text-slate-400" dir="ltr">
                             #{log.entityId.slice(0, 12)}

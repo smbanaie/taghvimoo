@@ -44,6 +44,7 @@ import {
   recordCashFeeForBooking,
   validateCouponCode,
 } from '@/lib/finance/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
 const createBookingSchema = z.object({
   eventTypeId: z.string().trim().min(1, 'انتخاب خدمت الزامی است.'),
@@ -807,6 +808,33 @@ export async function POST(req: NextRequest) {
       jalaliDate,
       timeLabel: timeLabel(start),
     })
+
+    if (eventType.businessId) {
+      await dispatchDomainEvent({
+        businessId: eventType.businessId,
+        actorUserId: session?.id ?? 'guest',
+        actorName: attendeeName,
+        actorPhone: attendeePhone,
+        actorRole: 'CUSTOMER',
+        action: 'RESERVATION_CREATED',
+        entityType: 'BOOKING',
+        entityId: id,
+        summaryFa: `ثبت رزرو جدید «${titleFa}» برای ${attendeeName} (${jalaliDate} ساعت ${timeLabel(start)})`,
+        metadata: {
+          bookingId: id,
+          businessId: eventType.businessId,
+          serviceTitle: titleFa,
+          paymentMethod: finalPaymentMethod,
+          netAmountToman,
+          platformFeeToman: booking.platformFeeToman ?? 0,
+          sourceChannel: finalSourceChannel,
+          jalaliDate,
+          timeLabel: timeLabel(start),
+          staffName: booking.staffName ?? null,
+        },
+        ipAddress: extractRequestIp(req),
+      })
+    }
 
     return NextResponse.json({
       success: true,

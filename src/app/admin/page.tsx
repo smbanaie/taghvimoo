@@ -3,11 +3,14 @@
 
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import {
+  Activity,
   CalendarRange,
   Download,
   Eye,
   EyeOff,
   Percent,
+  RefreshCw,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -72,7 +75,70 @@ interface PlatformMonthlyReport {
   }
 }
 
+interface AdminEventItem {
+  id: string
+  businessId: string
+  businessName?: string | null
+  actorUserId: string | null
+  actorName: string | null
+  actorPhone: string | null
+  actorRole: string
+  action: string
+  entityType: string
+  entityId: string | null
+  summaryFa: string
+  metadata: Record<string, unknown> | null
+  ipAddress: string | null
+  createdAt: string
+}
+
 type DurationPreset = '1_YEAR' | '5_YEARS' | 'UNLIMITED' | 'RESET_STANDARD'
+
+const EVENT_ENTITY_OPTIONS = [
+  { value: '', label: 'همهٔ بخش‌ها' },
+  { value: 'BUSINESS', label: 'تنظیمات و کارمزد کسب‌وکار' },
+  { value: 'BOOKING', label: 'رزرو و نوبت‌ها' },
+  { value: 'PAYMENT', label: 'پرداخت آنلاین' },
+  { value: 'SERVICE', label: 'خدمات' },
+  { value: 'AVAILABILITY', label: 'ساعت کار' },
+  { value: 'MEDIA', label: 'تصویر هدر' },
+  { value: 'STAFF', label: 'پرسنل' },
+  { value: 'BRANCH', label: 'شعبه‌ها' },
+  { value: 'COUPON', label: 'کد تخفیف' },
+  { value: 'MEMBERSHIP_PLAN', label: 'عضویت باشگاه' },
+  { value: 'FINANCE', label: 'مالی و تسویه' },
+  { value: 'PAYOUT', label: 'درخواست تسویه' },
+]
+
+const ADMIN_ROLE_LABELS_FA: Record<string, string> = {
+  SUPER_ADMIN: 'ادمین کل پلتفرم',
+  OWNER: 'مالک کسب‌وکار',
+  ADMIN: 'مدیر کسب‌وکار',
+  BRANCH_MANAGER: 'مدیر شعبه',
+  STAFF: 'متخصص',
+  CUSTOMER: 'مشتری / کاربر',
+  CHANNEL_BOT: 'ربات / کانال',
+  SYSTEM: 'سیستم',
+}
+
+const ADMIN_ENTITY_LABELS_FA: Record<string, string> = {
+  BUSINESS: 'کسب‌وکار',
+  BRANCH: 'شعبه',
+  STAFF: 'پرسنل',
+  SERVICE: 'خدمت',
+  INTAKE_FORM: 'فرم رزرو',
+  BOOKING: 'رزرو و نوبت',
+  RESCHEDULE_REQUEST: 'جابه‌جایی',
+  COUPON: 'کد تخفیف',
+  MEMBERSHIP_PLAN: 'عضویت باشگاه',
+  PAYOUT: 'تسویه',
+  PAYMENT: 'پرداخت آنلاین',
+  FINANCE: 'مالی و تسویه',
+  CLIENT_NOTE: 'یادداشت',
+  CHAT_MESSAGE: 'پیام',
+  AVAILABILITY: 'ساعت کار',
+  MEDIA: 'تصویر هدر',
+}
 
 function formatToman(n: number): string {
   return `${toPersianDigits(new Intl.NumberFormat('en-US').format(Math.round(n)))} تومان`
@@ -81,6 +147,47 @@ function formatToman(n: number): string {
 function formatPercentFromBps(bps: number): string {
   const pct = Number((bps / 100).toFixed(2))
   return `${toPersianDigits(String(pct))}٪`
+}
+
+function formatEventDateTimeFa(iso: string): string {
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return '—'
+  const jalali = toPersianDigits(formatJalali(toJalaliDisplay(d)))
+  const time = toPersianDigits(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Tehran',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(d),
+  )
+  return `${jalali} · ${time}`
+}
+
+function formatEventMetaLine(ev: AdminEventItem): string | null {
+  const meta = ev.metadata || {}
+  const parts: string[] = []
+  if (ev.action === 'PLATFORM_FEE_POLICY_UPDATED') {
+    const prevPct = meta.previousFeePercent
+    const nextPct = meta.newFeePercent
+    if (typeof prevPct === 'number' && typeof nextPct === 'number') {
+      parts.push(
+        `تغییر کارمزد: از ${toPersianDigits(String(prevPct))}٪ به ${toPersianDigits(String(nextPct))}٪`,
+      )
+    }
+    const adminName = typeof meta.adminName === 'string' ? meta.adminName : ev.actorName
+    if (adminName) parts.push(`ادمین: ${adminName}`)
+  }
+  if (typeof meta.amountToman === 'number') {
+    parts.push(`مبلغ: ${formatToman(meta.amountToman)}`)
+  }
+  if (typeof meta.refId === 'string' && meta.refId) {
+    parts.push(`کد پیگیری: ${meta.refId}`)
+  }
+  if (typeof meta.sourceChannel === 'string' && meta.sourceChannel) {
+    parts.push(`کانال: ${meta.sourceChannel}`)
+  }
+  return parts.length > 0 ? parts.join(' · ') : null
 }
 
 export default function SuperAdminPage() {
@@ -123,6 +230,46 @@ export default function SuperAdminPage() {
   const [editFeeNote, setEditFeeNote] = useState('')
   const [savingSingleFee, setSavingSingleFee] = useState(false)
 
+  // Central Event Viewer state
+  const [events, setEvents] = useState<AdminEventItem[]>([])
+  const [eventsTotal, setEventsTotal] = useState(0)
+  const [eventsBusinessId, setEventsBusinessId] = useState('')
+  const [eventsEntityType, setEventsEntityType] = useState('')
+  const [eventsSearch, setEventsSearch] = useState('')
+  const [eventsLoading, setEventsLoading] = useState(false)
+
+  const loadEvents = useCallback(
+    async (bizOverride?: string, entityOverride?: string, qOverride?: string) => {
+      setEventsLoading(true)
+      try {
+        const sp = new URLSearchParams({ limit: '120' })
+        const biz = bizOverride !== undefined ? bizOverride : eventsBusinessId
+        const ent = entityOverride !== undefined ? entityOverride : eventsEntityType
+        const q = qOverride !== undefined ? qOverride : eventsSearch
+        if (biz) sp.set('businessId', biz)
+        if (ent) sp.set('entityType', ent)
+        if (q.trim()) sp.set('q', q.trim())
+
+        const evRes = await fetch(`/api/v1/admin/events?${sp.toString()}`, {
+          credentials: 'include',
+        })
+        if (evRes.ok) {
+          const evData = await evRes.json()
+          const list = Array.isArray(evData.events)
+            ? evData.events
+            : Array.isArray(evData.logs)
+              ? evData.logs
+              : []
+          setEvents(list)
+          setEventsTotal(typeof evData.totalCount === 'number' ? evData.totalCount : list.length)
+        }
+      } finally {
+        setEventsLoading(false)
+      }
+    },
+    [eventsBusinessId, eventsEntityType, eventsSearch],
+  )
+
   const loadAdminData = useCallback(async () => {
     try {
       const [res, payRes, repRes] = await Promise.all([
@@ -147,12 +294,13 @@ export default function SuperAdminPage() {
         setMonthlyReport(repData)
       }
       setError(null)
+      await loadEvents()
     } catch {
       setError('خطا در دریافت اطلاعات پنل مدیریت کل.')
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [loadEvents])
 
   useEffect(() => {
     fetchCurrentSession().then((user) => {
@@ -164,6 +312,12 @@ export default function SuperAdminPage() {
       loadAdminData()
     })
   }, [loadAdminData])
+
+  useEffect(() => {
+    if (session && !error) {
+      loadEvents()
+    }
+  }, [eventsBusinessId, eventsEntityType, session, error, loadEvents])
 
   const moderate = async (
     businessId: string,
@@ -518,6 +672,21 @@ export default function SuperAdminPage() {
                           </td>
                           <td className="px-4 py-4 text-center">
                             <div className="flex flex-wrap items-center justify-center gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                  setEventsBusinessId(biz.id)
+                                  document
+                                    .getElementById('admin-events-viewer')
+                                    ?.scrollIntoView({ behavior: 'smooth' })
+                                }}
+                                data-testid={`admin-view-events-${biz.id}`}
+                              >
+                                <Activity className="ml-1 h-3.5 w-3.5" aria-hidden />
+                                رویدادها
+                              </Button>
                               <Button
                                 type="button"
                                 size="sm"
@@ -886,6 +1055,160 @@ export default function SuperAdminPage() {
                   </div>
                 </div>
               )}
+
+              {/* Central Event Viewer Section */}
+              <section
+                id="admin-events-viewer"
+                className="table-shell overflow-x-auto"
+                data-testid="admin-events-viewer"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+                  <div>
+                    <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                      <Activity className="h-4 w-4 text-primary" aria-hidden />
+                      مرکز مشاهدهٔ رویدادهای سامانه
+                    </h2>
+                    <p className="mt-1 text-xs text-slate-500">
+                      نمایش زندهٔ تمام رویدادهای رزرو، پرداخت آنلاین، خدمات، ساعت کار، تصویر هدر و تغییر کارمزد به‌تفکیک کسب‌وکار.
+                    </p>
+                  </div>
+                  <span className="text-xs text-slate-500 tabular-nums" data-testid="admin-events-total">
+                    مجموع {toPersianDigits(String(eventsTotal))} رویداد
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 border-b border-slate-100 bg-slate-50/40 p-4 md:grid-cols-4">
+                  <select
+                    value={eventsBusinessId}
+                    onChange={(e) => setEventsBusinessId(e.target.value)}
+                    className="field h-10"
+                    data-testid="admin-events-business-select"
+                  >
+                    <option value="">همهٔ کسب‌وکارها</option>
+                    {businesses.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={eventsEntityType}
+                    onChange={(e) => setEventsEntityType(e.target.value)}
+                    className="field h-10"
+                    data-testid="admin-events-entity-select"
+                  >
+                    {EVENT_ENTITY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      loadEvents(eventsBusinessId, eventsEntityType, eventsSearch)
+                    }}
+                    className="flex items-center gap-2 md:col-span-2"
+                  >
+                    <input
+                      value={eventsSearch}
+                      onChange={(e) => setEventsSearch(e.target.value)}
+                      placeholder="جستجو در شرح رویداد، نام یا کد..."
+                      className="field h-10 flex-1"
+                      data-testid="admin-events-search-input"
+                    />
+                    <Button type="submit" variant="outline" size="sm" aria-label="جستجوی رویداد">
+                      <Search className="h-4 w-4" aria-hidden />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => loadEvents()}
+                      disabled={eventsLoading}
+                      data-testid="admin-events-refresh-btn"
+                      aria-label="بروزرسانی رویدادها"
+                    >
+                      <RefreshCw
+                        className={`h-4 w-4 ${eventsLoading ? 'animate-spin' : ''}`}
+                        aria-hidden
+                      />
+                    </Button>
+                  </form>
+                </div>
+
+                <table className="w-full">
+                  <thead className="table-head">
+                    <tr>
+                      <th className="px-4 py-3 text-right font-medium">زمان (شمسی)</th>
+                      <th className="px-4 py-3 text-right font-medium">کسب‌وکار</th>
+                      <th className="px-4 py-3 text-right font-medium">انجام‌دهنده</th>
+                      <th className="px-4 py-3 text-right font-medium">بخش</th>
+                      <th className="px-4 py-3 text-right font-medium">شرح رویداد</th>
+                      <th className="px-4 py-3 text-right font-medium">کد رویداد</th>
+                    </tr>
+                  </thead>
+                  <tbody data-testid="admin-events-table-body">
+                    {events.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-10 text-center text-xs text-slate-500">
+                          رویدادی با فیلترهای انتخاب‌شده یافت نشد.
+                        </td>
+                      </tr>
+                    ) : (
+                      events.map((ev) => {
+                        const extraMeta = formatEventMetaLine(ev)
+                        return (
+                          <tr
+                            key={ev.id}
+                            className="table-row"
+                            data-testid={`admin-event-row-${ev.action}`}
+                          >
+                            <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-600 tabular-nums">
+                              {formatEventDateTimeFa(ev.createdAt)}
+                            </td>
+                            <td className="px-4 py-3 text-xs">
+                              <p className="font-semibold text-slate-900">
+                                {ev.businessName || '—'}
+                              </p>
+                              <p className="mt-0.5 font-mono text-[10px] text-slate-500" dir="ltr">
+                                {ev.businessId}
+                              </p>
+                            </td>
+                            <td className="px-4 py-3 text-xs">
+                              <p className="font-semibold text-slate-900">
+                                {ev.actorName || ev.actorPhone || 'سیستم'}
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-slate-500">
+                                {ADMIN_ROLE_LABELS_FA[ev.actorRole] || ev.actorRole}
+                              </p>
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3 text-xs font-medium text-slate-700">
+                              {ADMIN_ENTITY_LABELS_FA[ev.entityType] || ev.entityType}
+                            </td>
+                            <td className="px-4 py-3 text-xs text-slate-800">
+                              <p className="font-medium">{ev.summaryFa}</p>
+                              {extraMeta && (
+                                <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                                  {extraMeta}
+                                </p>
+                              )}
+                            </td>
+                            <td
+                              className="whitespace-nowrap px-4 py-3 font-mono text-[11px] text-slate-500"
+                              dir="ltr"
+                            >
+                              {ev.action}
+                            </td>
+                          </tr>
+                        )
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </section>
             </div>
           </>
         )}

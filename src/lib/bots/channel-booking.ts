@@ -26,6 +26,7 @@ import { resolveCandidateStaffIds } from '@/lib/scheduling/slots'
 import { formatJalali, normalizeDigits, toJalaliDisplay } from '@/lib/jalali/adapter'
 import { normalizeIranianPhone } from '@/lib/phone'
 import { notifyBookingConfirmed, notifyOwnerNewBooking } from '@/lib/notifications/booking-events'
+import { dispatchDomainEvent } from '@/lib/events/dispatcher'
 
 export type BotSourceChannel = 'TELEGRAM' | 'INSTAGRAM'
 
@@ -279,6 +280,29 @@ export async function createBotChannelBooking(params: {
       eventTitle: titleFa,
       jalaliDate,
       timeLabel: tLabel,
+    })
+
+    await dispatchDomainEvent({
+      businessId: business.id,
+      actorUserId: params.customerId ?? `bot:${params.sourceChannel.toLowerCase()}`,
+      actorName: attendeeName,
+      actorPhone: canonicalPhone,
+      actorRole: 'CHANNEL_BOT',
+      action: 'RESERVATION_CREATED',
+      entityType: 'BOOKING',
+      entityId: id,
+      summaryFa: `ثبت رزرو از کانال ${params.sourceChannel === 'TELEGRAM' ? 'تلگرام' : 'اینستاگرام'}: «${titleFa}» برای ${attendeeName} (${jalaliDate} ساعت ${tLabel})`,
+      metadata: {
+        bookingId: id,
+        businessId: business.id,
+        serviceTitle: titleFa,
+        paymentMethod: finalPaymentMethod,
+        netAmountToman: booking.netAmountToman ?? 0,
+        platformFeeToman: booking.platformFeeToman ?? 0,
+        sourceChannel: params.sourceChannel,
+        jalaliDate,
+        timeLabel: tLabel,
+      },
     })
 
     return {

@@ -38,6 +38,7 @@ import {
 } from '@/lib/tenants/repository'
 import { getTenantMemState } from '@/lib/tenants/store'
 import { getFinanceMemState } from './store'
+import { dispatchDomainEvent } from '@/lib/events/dispatcher'
 import type {
   BillingCycleKind,
   CouponDiscountKind,
@@ -1058,6 +1059,26 @@ export async function verifyPaymentByAuthority(params: {
       tx.status = 'FAILED'
       tx.updatedAt = new Date()
       state.transactions.set(tx.id, tx)
+      await dispatchDomainEvent({
+        businessId: tx.businessId,
+        actorUserId: tx.customerId ?? 'gateway',
+        actorName: tx.customerPhone || 'درگاه پرداخت',
+        actorPhone: tx.customerPhone ?? null,
+        actorRole: 'CUSTOMER',
+        action: 'PAYMENT_FAILED',
+        entityType: 'PAYMENT',
+        entityId: tx.id,
+        summaryFa: `پرداخت ناموفق یا لغوشده (${tx.amountToman.toLocaleString('fa-IR')} تومان · ${tx.gateway})`,
+        metadata: {
+          businessId: tx.businessId,
+          transactionId: tx.id,
+          bookingId: tx.bookingId,
+          membershipPlanId: tx.membershipPlanId,
+          gateway: tx.gateway,
+          authority: tx.authority,
+          amountToman: tx.amountToman,
+        },
+      })
       return { verified: false, idempotentReplay: false, transaction: tx, error: 'پرداخت ناموفق یا لغو شد.' }
     }
 
@@ -1115,6 +1136,30 @@ export async function verifyPaymentByAuthority(params: {
       await grantQualifyingReferralReward(tx.customerId)
     }
 
+    await dispatchDomainEvent({
+      businessId: tx.businessId,
+      actorUserId: tx.customerId ?? 'gateway',
+      actorName: tx.customerPhone || 'پرداخت آنلاین',
+      actorPhone: tx.customerPhone ?? null,
+      actorRole: 'CUSTOMER',
+      action: 'PAYMENT_COMPLETED',
+      entityType: 'PAYMENT',
+      entityId: tx.id,
+      summaryFa: `تکمیل پرداخت آنلاین ${tx.amountToman.toLocaleString('fa-IR')} تومان (کد پیگیری ${tx.refId || tx.authority})`,
+      metadata: {
+        businessId: tx.businessId,
+        transactionId: tx.id,
+        bookingId: tx.bookingId,
+        membershipPlanId: tx.membershipPlanId,
+        gateway: tx.gateway,
+        authority: tx.authority,
+        refId: tx.refId,
+        amountToman: tx.amountToman,
+        platformFeeToman: tx.platformFeeToman,
+        merchantNetToman: tx.merchantNetToman,
+      },
+    })
+
     return {
       verified: true,
       idempotentReplay: false,
@@ -1166,6 +1211,25 @@ export async function verifyPaymentByAuthority(params: {
     const failed = await prisma.paymentTransaction.update({
       where: { id: existing.id },
       data: { status: 'FAILED' },
+    })
+    await dispatchDomainEvent({
+      businessId: failed.businessId,
+      actorUserId: failed.customerId ?? 'gateway',
+      actorName: 'درگاه پرداخت',
+      actorRole: 'CUSTOMER',
+      action: 'PAYMENT_FAILED',
+      entityType: 'PAYMENT',
+      entityId: failed.id,
+      summaryFa: `پرداخت ناموفق یا لغوشده (${failed.amountToman.toLocaleString('fa-IR')} تومان · ${failed.gateway})`,
+      metadata: {
+        businessId: failed.businessId,
+        transactionId: failed.id,
+        bookingId: failed.bookingId,
+        membershipPlanId: failed.membershipId,
+        gateway: failed.gateway,
+        authority: failed.authority,
+        amountToman: failed.amountToman,
+      },
     })
     return {
       verified: false,
@@ -1266,6 +1330,31 @@ export async function verifyPaymentByAuthority(params: {
   }
 
   const row = result.txRow ?? existing
+  if (!result.replay) {
+    await dispatchDomainEvent({
+      businessId: row.businessId,
+      actorUserId: row.customerId ?? 'gateway',
+      actorName: 'پرداخت آنلاین',
+      actorRole: 'CUSTOMER',
+      action: 'PAYMENT_COMPLETED',
+      entityType: 'PAYMENT',
+      entityId: row.id,
+      summaryFa: `تکمیل پرداخت آنلاین ${row.amountToman.toLocaleString('fa-IR')} تومان (کد پیگیری ${row.refId || row.authority})`,
+      metadata: {
+        businessId: row.businessId,
+        transactionId: row.id,
+        bookingId: row.bookingId,
+        membershipPlanId: row.membershipId,
+        gateway: row.gateway,
+        authority: row.authority,
+        refId: row.refId,
+        amountToman: row.amountToman,
+        platformFeeToman: row.platformFeeToman,
+        merchantNetToman: row.merchantNetToman,
+      },
+    })
+  }
+
   return {
     verified: true,
     idempotentReplay: result.replay,
