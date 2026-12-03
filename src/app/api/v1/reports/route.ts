@@ -61,7 +61,9 @@ export async function GET(req: NextRequest) {
       'مبلغ کل (تومان)',
       'تخفیف (تومان)',
       'مبلغ نهایی (تومان)',
-      'کارمزد ۱٪ (تومان)',
+      'کارمزد پایه ۱٪ (تومان)',
+      'تخفیف کارمزد پلتفرم (تومان)',
+      'کارمزد خالص کسری (تومان)',
     ].join(',')
 
     const lines = report.rows.map((r) =>
@@ -78,6 +80,8 @@ export async function GET(req: NextRequest) {
         safeCsvCell(r.grossAmountToman),
         safeCsvCell(r.discountAmountToman),
         safeCsvCell(r.netAmountToman),
+        safeCsvCell(r.basePlatformFeeToman),
+        safeCsvCell(r.platformFeeDiscountToman),
         safeCsvCell(r.platformFeeToman),
       ].join(','),
     )

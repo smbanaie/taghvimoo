@@ -19,8 +19,11 @@ import {
 } from '@/lib/bookings/store'
 import { listServicesForHost } from '@/lib/event-types/repository'
 import {
+  calculatePlatformFeeBreakdown,
   calculatePlatformFeeToman,
   calculatePricingBreakdown,
+  resolveEffectivePlatformFeeBps,
+  type PlatformFeePolicyInput,
   type PricingBreakdown,
 } from '@/lib/ledger/fee'
 import {
@@ -266,7 +269,18 @@ export async function validateCouponCode(params: {
 }> {
   const gross = Math.max(0, Math.round(params.grossAmountToman))
   const cleanCode = params.code.trim().toUpperCase()
-  const baseBreakdown = calculatePricingBreakdown({ grossAmountToman: gross, discountAmountToman: 0 })
+  const biz = await getBusinessById(params.businessId)
+  const feePolicy: PlatformFeePolicyInput | null = biz
+    ? {
+        platformFeeRateBps: biz.platformFeeRateBps,
+        platformFeeExpiresAt: biz.platformFeeExpiresAt,
+      }
+    : null
+  const baseBreakdown = calculatePricingBreakdown({
+    grossAmountToman: gross,
+    discountAmountToman: 0,
+    feePolicy,
+  })
 
   if (!cleanCode) {
     return { valid: false, breakdown: baseBreakdown, error: 'کد تخفیف را وارد کنید.' }
@@ -359,6 +373,7 @@ export async function validateCouponCode(params: {
   const breakdown = calculatePricingBreakdown({
     grossAmountToman: gross,
     discountAmountToman: rawDiscount,
+    feePolicy,
   })
 
   return { valid: true, coupon, breakdown }
@@ -466,20 +481,39 @@ export async function getBusinessFinanceSummary(businessId: string, userId: stri
       .filter((t) => t.gateway === 'CASH')
       .reduce((acc, t) => acc + t.amountToman, 0)
     const totalPlatformFeeToman = verifiedTx.reduce((acc, t) => acc + t.platformFeeToman, 0)
+    const totalBasePlatformFeeToman = verifiedTx.reduce(
+      (acc, t) => acc + (t.basePlatformFeeToman ?? calculatePlatformFeeToman(t.amountToman)),
+      0,
+    )
+    const totalPlatformFeeDiscountToman = verifiedTx.reduce(
+      (acc, t) => acc + (t.platformFeeDiscountToman ?? 0),
+      0,
+    )
     const cashFeeOwedToman = verifiedTx
       .filter((t) => t.gateway === 'CASH')
       .reduce((acc, t) => acc + t.platformFeeToman, 0)
     const totalPaidOutToman = payouts
       .filter((p) => p.status === 'PAID')
       .reduce((acc, p) => acc + p.amountToman, 0)
+    const biz = await getBusinessById(businessId)
 
     return {
       balanceToman,
       onlineRevenueToman,
       cashRevenueToman,
       totalPlatformFeeToman,
+      totalBasePlatformFeeToman,
+      totalPlatformFeeDiscountToman,
       cashFeeOwedToman,
       totalPaidOutToman,
+      feePolicy: biz
+        ? {
+            platformFeeRateBps: biz.platformFeeRateBps,
+            effectiveFeeBps: resolveEffectivePlatformFeeBps(biz),
+            platformFeeExpiresAt: biz.platformFeeExpiresAt,
+            platformFeeNote: biz.platformFeeNote,
+          }
+        : null,
       transactions,
       ledger,
       payouts,
@@ -510,20 +544,39 @@ export async function getBusinessFinanceSummary(businessId: string, userId: stri
     .filter((t) => t.gateway === 'CASH')
     .reduce((acc, t) => acc + t.amountToman, 0)
   const totalPlatformFeeToman = verifiedTx.reduce((acc, t) => acc + t.platformFeeToman, 0)
+  const totalBasePlatformFeeToman = verifiedTx.reduce(
+    (acc, t) => acc + (t.basePlatformFeeToman || calculatePlatformFeeToman(t.amountToman)),
+    0,
+  )
+  const totalPlatformFeeDiscountToman = verifiedTx.reduce(
+    (acc, t) => acc + t.platformFeeDiscountToman,
+    0,
+  )
   const cashFeeOwedToman = verifiedTx
     .filter((t) => t.gateway === 'CASH')
     .reduce((acc, t) => acc + t.platformFeeToman, 0)
   const totalPaidOutToman = payoutRows
     .filter((p) => p.status === 'PAID')
     .reduce((acc, p) => acc + p.amountToman, 0)
+  const biz = await getBusinessById(businessId)
 
   return {
     balanceToman,
     onlineRevenueToman,
     cashRevenueToman,
     totalPlatformFeeToman,
+    totalBasePlatformFeeToman,
+    totalPlatformFeeDiscountToman,
     cashFeeOwedToman,
     totalPaidOutToman,
+    feePolicy: biz
+      ? {
+          platformFeeRateBps: biz.platformFeeRateBps,
+          effectiveFeeBps: resolveEffectivePlatformFeeBps(biz),
+          platformFeeExpiresAt: biz.platformFeeExpiresAt,
+          platformFeeNote: biz.platformFeeNote,
+        }
+      : null,
     transactions: transactionsRows.map((t) => ({
       id: t.id,
       bookingId: t.bookingId,
@@ -534,6 +587,8 @@ export async function getBusinessFinanceSummary(businessId: string, userId: stri
       authority: t.authority,
       refId: t.refId,
       amountToman: t.amountToman,
+      basePlatformFeeToman: t.basePlatformFeeToman || calculatePlatformFeeToman(t.amountToman),
+      platformFeeDiscountToman: t.platformFeeDiscountToman,
       platformFeeToman: t.platformFeeToman,
       merchantNetToman: t.merchantNetToman,
       status: t.status,
@@ -676,12 +731,22 @@ export async function listPayoutsAndStatsForAdmin() {
     )
     const totalGrossToman = verifiedTx.reduce((a, t) => a + t.amountToman, 0)
     const totalPlatformFee1PctToman = verifiedTx.reduce((a, t) => a + t.platformFeeToman, 0)
+    const totalBasePlatformFeeToman = verifiedTx.reduce(
+      (a, t) => a + (t.basePlatformFeeToman ?? calculatePlatformFeeToman(t.amountToman)),
+      0,
+    )
+    const totalPlatformFeeDiscountToman = verifiedTx.reduce(
+      (a, t) => a + (t.platformFeeDiscountToman ?? 0),
+      0,
+    )
     const pendingPayoutsCount = payouts.filter((p) => p.status === 'PENDING').length
 
     return {
       payouts,
       metrics: {
         totalGrossToman,
+        totalBasePlatformFeeToman,
+        totalPlatformFeeDiscountToman,
         totalPlatformFee1PctToman,
         pendingPayoutsCount,
         verifiedTransactionsCount: verifiedTx.length,
@@ -696,7 +761,12 @@ export async function listPayoutsAndStatsForAdmin() {
     }),
     prisma.paymentTransaction.aggregate({
       where: { status: 'VERIFIED' },
-      _sum: { amountToman: true, platformFeeToman: true },
+      _sum: {
+        amountToman: true,
+        basePlatformFeeToman: true,
+        platformFeeDiscountToman: true,
+        platformFeeToman: true,
+      },
       _count: { id: true },
     }),
   ])
@@ -717,6 +787,10 @@ export async function listPayoutsAndStatsForAdmin() {
     payouts,
     metrics: {
       totalGrossToman: agg._sum.amountToman ?? 0,
+      totalBasePlatformFeeToman:
+        agg._sum.basePlatformFeeToman ??
+        calculatePlatformFeeToman(agg._sum.amountToman ?? 0),
+      totalPlatformFeeDiscountToman: agg._sum.platformFeeDiscountToman ?? 0,
       totalPlatformFee1PctToman: agg._sum.platformFeeToman ?? 0,
       pendingPayoutsCount: payouts.filter((p) => p.status === 'PENDING').length,
       verifiedTransactionsCount: agg._count.id,
@@ -820,8 +894,15 @@ export async function initiateOnlinePayment(params: {
   paymentUrl: string
   mode: string
 }> {
+  const biz = await getBusinessById(params.businessId)
   const breakdown = calculatePricingBreakdown({
     grossAmountToman: Math.round(params.amountToman),
+    feePolicy: biz
+      ? {
+          platformFeeRateBps: biz.platformFeeRateBps,
+          platformFeeExpiresAt: biz.platformFeeExpiresAt,
+        }
+      : null,
   })
   const gw = resolveConfiguredGateway(params.gateway)
   const gatewayKind: PaymentGatewayKind = gw === 'CASH' ? 'ZARINPAL' : gw
@@ -847,6 +928,8 @@ export async function initiateOnlinePayment(params: {
       authority: gwRes.authority,
       refId: null,
       amountToman: breakdown.netAmountToman,
+      basePlatformFeeToman: breakdown.basePlatformFeeToman,
+      platformFeeDiscountToman: breakdown.platformFeeDiscountToman,
       platformFeeToman: breakdown.platformFeeToman,
       merchantNetToman: breakdown.merchantNetToman,
       status: 'INITIATED',
@@ -866,6 +949,8 @@ export async function initiateOnlinePayment(params: {
       gateway: gatewayKind,
       authority: gwRes.authority,
       amountToman: breakdown.netAmountToman,
+      basePlatformFeeToman: breakdown.basePlatformFeeToman,
+      platformFeeDiscountToman: breakdown.platformFeeDiscountToman,
       platformFeeToman: breakdown.platformFeeToman,
       merchantNetToman: breakdown.merchantNetToman,
       status: 'INITIATED',
@@ -884,6 +969,8 @@ export async function initiateOnlinePayment(params: {
       authority: row.authority,
       refId: row.refId,
       amountToman: row.amountToman,
+      basePlatformFeeToman: row.basePlatformFeeToman,
+      platformFeeDiscountToman: row.platformFeeDiscountToman,
       platformFeeToman: row.platformFeeToman,
       merchantNetToman: row.merchantNetToman,
       status: row.status,
@@ -922,6 +1009,8 @@ export async function getPaymentTransactionByAuthority(authority: string) {
       authority: row.authority,
       refId: row.refId,
       amountToman: row.amountToman,
+      basePlatformFeeToman: row.basePlatformFeeToman,
+      platformFeeDiscountToman: row.platformFeeDiscountToman,
       platformFeeToman: row.platformFeeToman,
       merchantNetToman: row.merchantNetToman,
       status: row.status,
@@ -1016,6 +1105,9 @@ export async function verifyPaymentByAuthority(params: {
         businessId: tx.businessId,
         customerId: tx.customerId,
         customerPhone: tx.customerPhone || '',
+        basePlatformFeeToman: tx.basePlatformFeeToman,
+        platformFeeDiscountToman: tx.platformFeeDiscountToman,
+        platformFeeToman: tx.platformFeeToman,
       })
     }
 
@@ -1052,6 +1144,8 @@ export async function verifyPaymentByAuthority(params: {
         authority: existing.authority,
         refId: existing.refId,
         amountToman: existing.amountToman,
+        basePlatformFeeToman: existing.basePlatformFeeToman,
+        platformFeeDiscountToman: existing.platformFeeDiscountToman,
         platformFeeToman: existing.platformFeeToman,
         merchantNetToman: existing.merchantNetToman,
         status: existing.status,
@@ -1087,6 +1181,8 @@ export async function verifyPaymentByAuthority(params: {
         authority: failed.authority,
         refId: failed.refId,
         amountToman: failed.amountToman,
+        basePlatformFeeToman: failed.basePlatformFeeToman,
+        platformFeeDiscountToman: failed.platformFeeDiscountToman,
         platformFeeToman: failed.platformFeeToman,
         merchantNetToman: failed.merchantNetToman,
         status: failed.status,
@@ -1159,6 +1255,9 @@ export async function verifyPaymentByAuthority(params: {
       businessId: existing.businessId,
       customerId: existing.customerId,
       customerPhone: '',
+      basePlatformFeeToman: existing.basePlatformFeeToman,
+      platformFeeDiscountToman: existing.platformFeeDiscountToman,
+      platformFeeToman: existing.platformFeeToman,
     })
   }
 
@@ -1181,6 +1280,8 @@ export async function verifyPaymentByAuthority(params: {
       authority: row.authority,
       refId: row.refId,
       amountToman: row.amountToman,
+      basePlatformFeeToman: row.basePlatformFeeToman,
+      platformFeeDiscountToman: row.platformFeeDiscountToman,
       platformFeeToman: row.platformFeeToman,
       merchantNetToman: row.merchantNetToman,
       status: row.status,
@@ -1198,7 +1299,17 @@ export async function recordCashFeeForBooking(params: {
   customerPhone?: string | null
 }): Promise<void> {
   if (params.netAmountToman <= 0) return
-  const fee = calculatePlatformFeeToman(params.netAmountToman)
+  const biz = await getBusinessById(params.businessId)
+  const feeInfo = calculatePlatformFeeBreakdown(
+    params.netAmountToman,
+    biz
+      ? {
+          platformFeeRateBps: biz.platformFeeRateBps,
+          platformFeeExpiresAt: biz.platformFeeExpiresAt,
+        }
+      : null,
+  )
+  const fee = feeInfo.platformFeeToman
   const authority = `CASH-${params.bookingId}`
 
   if (!(await isDatabaseReady())) {
@@ -1219,6 +1330,8 @@ export async function recordCashFeeForBooking(params: {
       authority,
       refId: authority,
       amountToman: params.netAmountToman,
+      basePlatformFeeToman: feeInfo.basePlatformFeeToman,
+      platformFeeDiscountToman: feeInfo.platformFeeDiscountToman,
       platformFeeToman: fee,
       merchantNetToman: params.netAmountToman - fee,
       status: 'VERIFIED',
@@ -1232,7 +1345,7 @@ export async function recordCashFeeForBooking(params: {
         transactionId: txId,
         entryType: 'CASH_FEE_OWED',
         amountToman: -fee,
-        descriptionFa: `کارمزد ۱٪ نوبت نقدی (${params.bookingId.slice(0, 8)})`,
+        descriptionFa: `کارمزد پلتفرم نوبت نقدی (${params.bookingId.slice(0, 8)})`,
       })
     }
     return
@@ -1251,6 +1364,8 @@ export async function recordCashFeeForBooking(params: {
         authority,
         refId: authority,
         amountToman: params.netAmountToman,
+        basePlatformFeeToman: feeInfo.basePlatformFeeToman,
+        platformFeeDiscountToman: feeInfo.platformFeeDiscountToman,
         platformFeeToman: fee,
         merchantNetToman: params.netAmountToman - fee,
         status: 'VERIFIED',
@@ -1284,7 +1399,17 @@ export async function recordCashFeeForMembership(params: {
   customerPhone?: string | null
 }): Promise<void> {
   if (params.amountToman <= 0) return
-  const fee = calculatePlatformFeeToman(params.amountToman)
+  const biz = await getBusinessById(params.businessId)
+  const feeInfo = calculatePlatformFeeBreakdown(
+    params.amountToman,
+    biz
+      ? {
+          platformFeeRateBps: biz.platformFeeRateBps,
+          platformFeeExpiresAt: biz.platformFeeExpiresAt,
+        }
+      : null,
+  )
+  const fee = feeInfo.platformFeeToman
   const authority = `CASH-MEM-${params.membershipId}`
 
   if (!(await isDatabaseReady())) {
@@ -1305,6 +1430,8 @@ export async function recordCashFeeForMembership(params: {
       authority,
       refId: authority,
       amountToman: params.amountToman,
+      basePlatformFeeToman: feeInfo.basePlatformFeeToman,
+      platformFeeDiscountToman: feeInfo.platformFeeDiscountToman,
       platformFeeToman: fee,
       merchantNetToman: params.amountToman - fee,
       status: 'VERIFIED',
@@ -1318,7 +1445,7 @@ export async function recordCashFeeForMembership(params: {
         transactionId: txId,
         entryType: 'CASH_FEE_OWED',
         amountToman: -fee,
-        descriptionFa: `کارمزد ۱٪ اشتراک نقدی باشگاه (${params.membershipId.slice(0, 8)})`,
+        descriptionFa: `کارمزد پلتفرم اشتراک نقدی باشگاه (${params.membershipId.slice(0, 8)})`,
       })
     }
     return
@@ -1337,6 +1464,8 @@ export async function recordCashFeeForMembership(params: {
         authority,
         refId: authority,
         amountToman: params.amountToman,
+        basePlatformFeeToman: feeInfo.basePlatformFeeToman,
+        platformFeeDiscountToman: feeInfo.platformFeeDiscountToman,
         platformFeeToman: fee,
         merchantNetToman: params.amountToman - fee,
         status: 'VERIFIED',
@@ -1513,6 +1642,9 @@ export async function activateMembershipFromPurchase(params: {
   businessId: string
   customerId: string | null
   customerPhone: string
+  basePlatformFeeToman?: number
+  platformFeeDiscountToman?: number
+  platformFeeToman?: number
 }): Promise<CustomerMembershipRecord | undefined> {
   const now = new Date()
   if (!(await isDatabaseReady())) {
@@ -1520,6 +1652,23 @@ export async function activateMembershipFromPurchase(params: {
     const plan = state.membershipPlans.get(params.planId)
     if (!plan) return undefined
     const biz = await getBusinessById(params.businessId)
+    const feeInfo =
+      params.platformFeeToman !== undefined
+        ? {
+            basePlatformFeeToman:
+              params.basePlatformFeeToman ?? calculatePlatformFeeToman(plan.priceToman),
+            platformFeeDiscountToman: params.platformFeeDiscountToman ?? 0,
+            platformFeeToman: params.platformFeeToman,
+          }
+        : calculatePlatformFeeBreakdown(
+            plan.priceToman,
+            biz
+              ? {
+                  platformFeeRateBps: biz.platformFeeRateBps,
+                  platformFeeExpiresAt: biz.platformFeeExpiresAt,
+                }
+              : null,
+          )
     const expiresAt = new Date(now.getTime() + plan.durationDays * 86400 * 1000)
     const membership: CustomerMembershipRecord = {
       id: crypto.randomUUID(),
@@ -1534,6 +1683,9 @@ export async function activateMembershipFromPurchase(params: {
       startsAt: now,
       expiresAt,
       status: 'ACTIVE',
+      basePlatformFeeToman: feeInfo.basePlatformFeeToman,
+      platformFeeDiscountToman: feeInfo.platformFeeDiscountToman,
+      platformFeeToman: feeInfo.platformFeeToman,
       createdAt: now,
       updatedAt: now,
     }
@@ -1544,9 +1696,25 @@ export async function activateMembershipFromPurchase(params: {
   if (!params.customerId) return undefined
   const plan = await prisma.membershipPlan.findUnique({
     where: { id: params.planId },
-    include: { business: { select: { name: true } } },
+    include: {
+      business: {
+        select: { name: true, platformFeeRateBps: true, platformFeeExpiresAt: true },
+      },
+    },
   })
   if (!plan) return undefined
+  const feeInfo =
+    params.platformFeeToman !== undefined
+      ? {
+          basePlatformFeeToman:
+            params.basePlatformFeeToman ?? calculatePlatformFeeToman(plan.priceToman),
+          platformFeeDiscountToman: params.platformFeeDiscountToman ?? 0,
+          platformFeeToman: params.platformFeeToman,
+        }
+      : calculatePlatformFeeBreakdown(plan.priceToman, {
+          platformFeeRateBps: plan.business.platformFeeRateBps,
+          platformFeeExpiresAt: plan.business.platformFeeExpiresAt,
+        })
   const expiresAt = new Date(now.getTime() + plan.durationDays * 86400 * 1000)
   const row = await prisma.customerMembership.create({
     data: {
@@ -1557,6 +1725,9 @@ export async function activateMembershipFromPurchase(params: {
       startsAt: now,
       expiresAt,
       status: 'ACTIVE',
+      basePlatformFeeToman: feeInfo.basePlatformFeeToman,
+      platformFeeDiscountToman: feeInfo.platformFeeDiscountToman,
+      platformFeeToman: feeInfo.platformFeeToman,
     },
   })
   return {
@@ -1571,6 +1742,9 @@ export async function activateMembershipFromPurchase(params: {
     startsAt: row.startsAt,
     expiresAt: row.expiresAt,
     status: row.status,
+    basePlatformFeeToman: row.basePlatformFeeToman,
+    platformFeeDiscountToman: row.platformFeeDiscountToman,
+    platformFeeToman: row.platformFeeToman,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
@@ -1949,6 +2123,8 @@ export async function getBusinessAnalyticsReport(params: {
     grossAmountToman: number
     discountAmountToman: number
     netAmountToman: number
+    basePlatformFeeToman: number
+    platformFeeDiscountToman: number
     platformFeeToman: number
   }> = []
 
@@ -1965,6 +2141,11 @@ export async function getBusinessAnalyticsReport(params: {
       .map((b) => {
         const fallbackGross = priceByService.get(b.eventTypeId) ?? 0
         const net = b.netAmountToman ?? fallbackGross
+        const defaultBaseFee = calculatePlatformFeeToman(net)
+        const netFee = b.platformFeeToman ?? defaultBaseFee
+        const baseFee = b.basePlatformFeeToman ?? defaultBaseFee
+        const feeDiscount =
+          b.platformFeeDiscountToman ?? Math.max(0, baseFee - netFee)
         return {
           id: b.id,
           eventTypeId: b.eventTypeId,
@@ -1982,7 +2163,9 @@ export async function getBusinessAnalyticsReport(params: {
           grossAmountToman: b.grossAmountToman ?? fallbackGross,
           discountAmountToman: b.discountAmountToman ?? 0,
           netAmountToman: net,
-          platformFeeToman: b.platformFeeToman ?? calculatePlatformFeeToman(net),
+          basePlatformFeeToman: baseFee,
+          platformFeeDiscountToman: feeDiscount,
+          platformFeeToman: netFee,
         }
       })
   } else {
@@ -2010,6 +2193,13 @@ export async function getBusinessAnalyticsReport(params: {
     bookingRows = dbRows.map((b) => {
       const gross = b.grossAmountToman || b.eventType?.priceToman || 0
       const net = b.netAmountToman || Math.max(0, gross - b.discountAmountToman)
+      const defaultBaseFee = calculatePlatformFeeToman(net)
+      const baseFee = b.basePlatformFeeToman || defaultBaseFee
+      const netFee =
+        b.platformFeeDiscountToman > 0 || b.basePlatformFeeToman > 0
+          ? b.platformFeeToman
+          : b.platformFeeToman || defaultBaseFee
+      const feeDiscount = b.platformFeeDiscountToman || Math.max(0, baseFee - netFee)
       return {
         id: b.id,
         eventTypeId: b.eventTypeId,
@@ -2027,7 +2217,9 @@ export async function getBusinessAnalyticsReport(params: {
         grossAmountToman: gross,
         discountAmountToman: b.discountAmountToman,
         netAmountToman: net,
-        platformFeeToman: b.platformFeeToman || calculatePlatformFeeToman(net),
+        basePlatformFeeToman: baseFee,
+        platformFeeDiscountToman: feeDiscount,
+        platformFeeToman: netFee,
       }
     })
   }
@@ -2038,7 +2230,15 @@ export async function getBusinessAnalyticsReport(params: {
 
   const staffMap = new Map<
     string,
-    { staffId: string; staffName: string; bookingsCount: number; netRevenueToman: number; platformFeeToman: number }
+    {
+      staffId: string
+      staffName: string
+      bookingsCount: number
+      netRevenueToman: number
+      basePlatformFeeToman: number
+      platformFeeDiscountToman: number
+      platformFeeToman: number
+    }
   >()
   const serviceMap = new Map<
     string,
@@ -2050,6 +2250,8 @@ export async function getBusinessAnalyticsReport(params: {
   let netRevenueToman = 0
   let onlineRevenueToman = 0
   let cashRevenueToman = 0
+  let basePlatformFeeToman = 0
+  let platformFeeDiscountToman = 0
   let platformFee1PctToman = 0
   let membershipBookingsCount = 0
 
@@ -2057,6 +2259,8 @@ export async function getBusinessAnalyticsReport(params: {
     grossRevenueToman += b.grossAmountToman
     discountToman += b.discountAmountToman
     netRevenueToman += b.netAmountToman
+    basePlatformFeeToman += b.basePlatformFeeToman
+    platformFeeDiscountToman += b.platformFeeDiscountToman
     platformFee1PctToman += b.platformFeeToman
     if (b.paymentMethod === 'ONLINE') onlineRevenueToman += b.netAmountToman
     if (b.paymentMethod === 'CASH') cashRevenueToman += b.netAmountToman
@@ -2068,10 +2272,14 @@ export async function getBusinessAnalyticsReport(params: {
       staffName: b.staffName || 'تخصیص خودکار / عمومی',
       bookingsCount: 0,
       netRevenueToman: 0,
+      basePlatformFeeToman: 0,
+      platformFeeDiscountToman: 0,
       platformFeeToman: 0,
     }
     stEntry.bookingsCount += 1
     stEntry.netRevenueToman += b.netAmountToman
+    stEntry.basePlatformFeeToman += b.basePlatformFeeToman
+    stEntry.platformFeeDiscountToman += b.platformFeeDiscountToman
     stEntry.platformFeeToman += b.platformFeeToman
     staffMap.set(stKey, stEntry)
 
@@ -2101,6 +2309,8 @@ export async function getBusinessAnalyticsReport(params: {
       onlineRevenueToman,
       cashRevenueToman,
       membershipBookingsCount,
+      basePlatformFeeToman,
+      platformFeeDiscountToman,
       platformFee1PctToman,
       merchantNetToman: netRevenueToman - platformFee1PctToman,
     },

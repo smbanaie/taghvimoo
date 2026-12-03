@@ -247,6 +247,9 @@ model Business {
   requiresApprovalDefault Boolean        @default(false)
   allowCashPayment        Boolean        @default(true)
   allowOnlinePayment      Boolean        @default(true)
+  platformFeeRateBps      Int            @default(100) // 100 bps = 1.00%, 0 = free
+  platformFeeExpiresAt    DateTime?
+  platformFeeNote         String?
   createdAt               DateTime       @default(now())
   updatedAt               DateTime       @updatedAt
 
@@ -419,11 +422,14 @@ model CustomerMembership {
   businessId       String
   business         Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
   remainingCredits Int?
-  startsAt         DateTime
-  expiresAt        DateTime
-  status           MembershipStatus @default(ACTIVE)
-  createdAt        DateTime         @default(now())
-  updatedAt        DateTime         @updatedAt
+  startsAt                 DateTime
+  expiresAt                DateTime
+  status                   MembershipStatus @default(ACTIVE)
+  basePlatformFeeToman     Int              @default(0)
+  platformFeeDiscountToman Int              @default(0)
+  platformFeeToman         Int              @default(0)
+  createdAt                DateTime         @default(now())
+  updatedAt                DateTime         @updatedAt
 
   bookings Booking[]
 
@@ -492,10 +498,12 @@ model Booking {
   sourceChannel        SourceChannel       @default(WEB)
   paymentMethod        PaymentMethod       @default(FREE)
   paymentStatus        PaymentStatus       @default(UNPAID)
-  grossAmountToman     Int                 @default(0)
-  discountAmountToman  Int                 @default(0)
-  netAmountToman       Int                 @default(0)
-  platformFeeToman     Int                 @default(0)
+  grossAmountToman         Int                 @default(0)
+  discountAmountToman      Int                 @default(0)
+  netAmountToman           Int                 @default(0)
+  basePlatformFeeToman     Int                 @default(0)
+  platformFeeDiscountToman Int                 @default(0)
+  platformFeeToman         Int                 @default(0)
   couponId             String?
   coupon               Coupon?             @relation(fields: [couponId], references: [id], onDelete: SetNull)
   customerMembershipId String?
@@ -561,9 +569,11 @@ model PaymentTransaction {
   gateway          PaymentGateway
   authority        String            @unique
   refId            String?           @unique
-  amountToman      Int
-  platformFeeToman Int
-  merchantNetToman Int
+  amountToman              Int
+  basePlatformFeeToman     Int               @default(0)
+  platformFeeDiscountToman Int               @default(0)
+  platformFeeToman         Int
+  merchantNetToman         Int
   status           TransactionStatus @default(INITIATED)
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt

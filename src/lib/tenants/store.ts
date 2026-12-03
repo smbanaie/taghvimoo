@@ -91,6 +91,9 @@ function seedSampleBusinesses(state: TenantMemoryState): void {
     requiresApprovalDefault: false,
     allowCashPayment: true,
     allowOnlinePayment: true,
+    platformFeeRateBps: 100,
+    platformFeeExpiresAt: null,
+    platformFeeNote: null,
     createdAt: t(4),
     updatedAt: t(4),
   })
@@ -211,6 +214,9 @@ function seedSampleBusinesses(state: TenantMemoryState): void {
     requiresApprovalDefault: true,
     allowCashPayment: true,
     allowOnlinePayment: true,
+    platformFeeRateBps: 100,
+    platformFeeExpiresAt: null,
+    platformFeeNote: null,
     createdAt: t(8),
     updatedAt: t(8),
   })
@@ -343,6 +349,9 @@ function seedSampleBusinesses(state: TenantMemoryState): void {
     requiresApprovalDefault: true,
     allowCashPayment: false,
     allowOnlinePayment: true,
+    platformFeeRateBps: 100,
+    platformFeeExpiresAt: null,
+    platformFeeNote: null,
     createdAt: t(2),
     updatedAt: t(2),
   })
@@ -455,6 +464,9 @@ function seedSampleBusinesses(state: TenantMemoryState): void {
     requiresApprovalDefault: false,
     allowCashPayment: true,
     allowOnlinePayment: true,
+    platformFeeRateBps: 100,
+    platformFeeExpiresAt: null,
+    platformFeeNote: null,
     createdAt: t(12),
     updatedAt: t(12),
   })
@@ -533,6 +545,9 @@ function seedSampleBusinesses(state: TenantMemoryState): void {
     requiresApprovalDefault: true,
     allowCashPayment: false,
     allowOnlinePayment: true,
+    platformFeeRateBps: 100,
+    platformFeeExpiresAt: null,
+    platformFeeNote: null,
     createdAt: t(1),
     updatedAt: t(1),
   })

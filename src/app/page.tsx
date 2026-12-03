@@ -41,8 +41,8 @@ export default async function HomePage() {
             <a href="/book/demo" className="transition hover:text-slate-900">
               رزرو دمو
             </a>
-            <a href="/onboarding" className="transition hover:text-slate-900">
-              ساخت صفحه کسب‌وکار
+            <a href="/account" className="transition hover:text-slate-900">
+              نوبت‌های من
             </a>
           </nav>
 

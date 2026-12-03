@@ -26,12 +26,16 @@ import {
 } from '@/lib/event-types/repository'
 import { resolveCandidateStaffIds } from '@/lib/scheduling/slots'
 import {
+  getBusinessById,
   listBusinessIdsForUser,
   listIntakeFieldsForService,
   listStaffForBusiness,
   requireBusinessRole,
 } from '@/lib/tenants/repository'
-import { calculatePricingBreakdown } from '@/lib/ledger/fee'
+import {
+  calculatePricingBreakdown,
+  type PlatformFeePolicyInput,
+} from '@/lib/ledger/fee'
 import {
   consumeMembershipCredit,
   initiateOnlinePayment,
@@ -96,6 +100,8 @@ function serializeBooking(
     grossAmountToman: booking.grossAmountToman ?? 0,
     discountAmountToman: booking.discountAmountToman ?? 0,
     netAmountToman: booking.netAmountToman ?? 0,
+    basePlatformFeeToman: booking.basePlatformFeeToman ?? 0,
+    platformFeeDiscountToman: booking.platformFeeDiscountToman ?? 0,
     platformFeeToman: booking.platformFeeToman ?? 0,
     customerMembershipId: booking.customerMembershipId ?? null,
     rejectionReason: booking.rejectionReason ?? null,
@@ -178,6 +184,8 @@ async function loadBookings(
       grossAmountToman: row.grossAmountToman,
       discountAmountToman: row.discountAmountToman,
       netAmountToman: row.netAmountToman,
+      basePlatformFeeToman: row.basePlatformFeeToman,
+      platformFeeDiscountToman: row.platformFeeDiscountToman,
       platformFeeToman: row.platformFeeToman,
       couponId: row.couponId,
       customerMembershipId: row.customerMembershipId,
@@ -446,12 +454,22 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Resolve P2 monetization, coupon discount, 1% platform fee, or gym membership credit
+    // Resolve P2 monetization, coupon discount, per-business platform fee policy, or gym membership credit
+    const feeBiz = eventType.businessId ? await getBusinessById(eventType.businessId) : null
+    const feePolicy: PlatformFeePolicyInput | null = feeBiz
+      ? {
+          platformFeeRateBps: feeBiz.platformFeeRateBps,
+          platformFeeExpiresAt: feeBiz.platformFeeExpiresAt,
+        }
+      : null
+
     let finalPaymentMethod: 'ONLINE' | 'CASH' | 'MEMBERSHIP' | 'FREE' = 'FREE'
     let finalPaymentStatus: 'UNPAID' | 'PAID' | 'REFUNDED' | 'SETTLED_CASH' = 'PAID'
     let grossAmountToman = eventType.priceToman ?? 0
     let discountAmountToman = 0
     let netAmountToman = grossAmountToman
+    let basePlatformFeeToman = 0
+    let platformFeeDiscountToman = 0
     let platformFeeToman = 0
     let appliedCouponId: string | null = null
     let appliedMembershipId: string | null = null
@@ -480,6 +498,8 @@ export async function POST(req: NextRequest) {
       grossAmountToman = 0
       discountAmountToman = 0
       netAmountToman = 0
+      basePlatformFeeToman = 0
+      platformFeeDiscountToman = 0
       platformFeeToman = 0
       appliedMembershipId = customerMembershipId
     } else {
@@ -505,17 +525,23 @@ export async function POST(req: NextRequest) {
         }
         discountAmountToman = couponCheck.breakdown.discountAmountToman
         netAmountToman = couponCheck.breakdown.netAmountToman
+        basePlatformFeeToman = couponCheck.breakdown.basePlatformFeeToman
+        platformFeeDiscountToman = couponCheck.breakdown.platformFeeDiscountToman
         platformFeeToman = couponCheck.breakdown.platformFeeToman
         appliedCouponId = couponCheck.coupon?.id ?? null
       } else {
-        const breakdown = calculatePricingBreakdown({ grossAmountToman })
+        const breakdown = calculatePricingBreakdown({ grossAmountToman, feePolicy })
         netAmountToman = breakdown.netAmountToman
+        basePlatformFeeToman = breakdown.basePlatformFeeToman
+        platformFeeDiscountToman = breakdown.platformFeeDiscountToman
         platformFeeToman = breakdown.platformFeeToman
       }
 
       if (netAmountToman <= 0) {
         finalPaymentMethod = 'FREE'
         finalPaymentStatus = 'PAID'
+        basePlatformFeeToman = 0
+        platformFeeDiscountToman = 0
         platformFeeToman = 0
       } else {
         const chosen =
@@ -567,6 +593,8 @@ export async function POST(req: NextRequest) {
       grossAmountToman,
       discountAmountToman,
       netAmountToman,
+      basePlatformFeeToman,
+      platformFeeDiscountToman,
       platformFeeToman,
       couponId: appliedCouponId,
       customerMembershipId: appliedMembershipId,
@@ -597,6 +625,8 @@ export async function POST(req: NextRequest) {
             grossAmountToman,
             discountAmountToman,
             netAmountToman,
+            basePlatformFeeToman,
+            platformFeeDiscountToman,
             platformFeeToman,
             couponId: appliedCouponId,
             customerMembershipId: appliedMembershipId,

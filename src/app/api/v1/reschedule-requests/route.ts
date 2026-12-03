@@ -5,11 +5,12 @@ import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { isDatabaseReady } from '@/lib/auth/session-helpers'
 import { getSessionFromRequest } from '@/lib/auth/session'
-import { normalizeDigits } from '@/lib/jalali/adapter'
 import {
   addRescheduleRequestInMemory,
   getBookingByIdAnyHost,
 } from '@/lib/bookings/store'
+
+import { normalizeIranianPhone } from '@/lib/phone'
 
 const schema = z.object({
   bookingId: z.string().trim().min(1),
@@ -18,10 +19,6 @@ const schema = z.object({
   proposedEndTime: z.string().optional(),
   reason: z.string().trim().max(400).optional(),
 })
-
-function cleanPhone(p: string): string {
-  return normalizeDigits(p).replace(/\s+/g, '').replace(/^0/, '+98')
-}
 
 export async function POST(req: NextRequest) {
   try {
@@ -46,9 +43,11 @@ export async function POST(req: NextRequest) {
       if (!booking) {
         return NextResponse.json({ error: 'نوبت یافت نشد.' }, { status: 404 })
       }
+      const phoneToCompare = attendeePhone || session?.phoneNumber || ''
       const phoneMatches =
-        attendeePhone && cleanPhone(attendeePhone) === cleanPhone(booking.attendeePhone)
-      const userMatches = session && booking.customerId === session.id
+        Boolean(phoneToCompare) &&
+        normalizeIranianPhone(phoneToCompare) === normalizeIranianPhone(booking.attendeePhone)
+      const userMatches = Boolean(session && booking.customerId === session.id)
       if (!phoneMatches && !userMatches) {
         return NextResponse.json({ error: 'شماره همراه با نوبت ثبت‌شده تطابق ندارد.' }, { status: 403 })
       }
@@ -77,9 +76,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'نوبت یافت نشد.' }, { status: 404 })
     }
 
+    const phoneToCompare = attendeePhone || session?.phoneNumber || ''
     const phoneMatches =
-      attendeePhone && cleanPhone(attendeePhone) === cleanPhone(memBooking.attendeePhone)
-    const userMatches = session && memBooking.customerId === session.id
+      Boolean(phoneToCompare) &&
+      normalizeIranianPhone(phoneToCompare) === normalizeIranianPhone(memBooking.attendeePhone)
+    const userMatches = Boolean(session && memBooking.customerId === session.id)
     if (!phoneMatches && !userMatches) {
       return NextResponse.json(
         { error: 'شماره همراه با نوبت ثبت‌شده تطابق ندارد.' },

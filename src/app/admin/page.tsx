@@ -1,12 +1,21 @@
 // src/app/admin/page.tsx
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
-import { CalendarRange, Download, Eye, EyeOff, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
+import {
+  CalendarRange,
+  Download,
+  Eye,
+  EyeOff,
+  Percent,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { fetchCurrentSession } from '@/lib/auth/session-client'
 import type { SessionUser } from '@/lib/auth/session'
-import { toPersianDigits } from '@/lib/jalali/adapter'
+import { formatJalali, toJalaliDisplay, toPersianDigits } from '@/lib/jalali/adapter'
 import type { BusinessRecord } from '@/lib/tenants/types'
 import { fa } from '@/lib/translations/fa'
 
@@ -15,6 +24,8 @@ type AdminBusiness = BusinessRecord & {
   branchCount: number
   staffCount: number
   serviceCount: number
+  effectiveFeeBps?: number
+  isFeeWaiverActive?: boolean
 }
 
 interface AdminPayout {
@@ -39,6 +50,8 @@ interface PlatformMonthlyReport {
     cancellationRatePct: number
     grossRevenueToman: number
     netRevenueToman: number
+    basePlatformFeeToman: number
+    platformFeeDiscountToman: number
     platformFee1PctToman: number
   }>
   totals: {
@@ -51,10 +64,23 @@ interface PlatformMonthlyReport {
     cancellationRatePct: number
     grossRevenueToman: number
     netRevenueToman: number
+    basePlatformFeeToman: number
+    platformFeeDiscountToman: number
     platformFee1PctToman: number
     totalRegisteredUsers: number
     totalRegisteredBusinesses: number
   }
+}
+
+type DurationPreset = '1_YEAR' | '5_YEARS' | 'UNLIMITED' | 'RESET_STANDARD'
+
+function formatToman(n: number): string {
+  return `${toPersianDigits(new Intl.NumberFormat('en-US').format(Math.round(n)))} تومان`
+}
+
+function formatPercentFromBps(bps: number): string {
+  const pct = Number((bps / 100).toFixed(2))
+  return `${toPersianDigits(String(pct))}٪`
 }
 
 export default function SuperAdminPage() {
@@ -63,6 +89,8 @@ export default function SuperAdminPage() {
   const [payouts, setPayouts] = useState<AdminPayout[]>([])
   const [financeMetrics, setFinanceMetrics] = useState({
     totalGrossToman: 0,
+    totalBasePlatformFeeToman: 0,
+    totalPlatformFeeDiscountToman: 0,
     totalPlatformFee1PctToman: 0,
     pendingPayoutsCount: 0,
     verifiedTransactionsCount: 0,
@@ -72,12 +100,28 @@ export default function SuperAdminPage() {
     activeBusinesses: 0,
     publicBusinesses: 0,
     suspendedBusinesses: 0,
+    feeDiscountedBusinesses: 0,
     totalBranches: 0,
     totalStaff: 0,
   })
   const [monthlyReport, setMonthlyReport] = useState<PlatformMonthlyReport | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [feeNotice, setFeeNotice] = useState<string | null>(null)
+
+  // Bulk early-adopter campaign state
+  const [bulkLimit, setBulkLimit] = useState('50')
+  const [bulkRatePercent, setBulkRatePercent] = useState('0')
+  const [bulkDuration, setBulkDuration] = useState<DurationPreset>('5_YEARS')
+  const [bulkNote, setBulkNote] = useState('طرح تشویقی ۵۰ کسب‌وکار اول')
+  const [bulkSaving, setBulkSaving] = useState(false)
+
+  // Per-business inline fee override editor state
+  const [editingFeeBizId, setEditingFeeBizId] = useState<string | null>(null)
+  const [editFeePercent, setEditFeePercent] = useState('0')
+  const [editFeeDuration, setEditFeeDuration] = useState<DurationPreset>('5_YEARS')
+  const [editFeeNote, setEditFeeNote] = useState('')
+  const [savingSingleFee, setSavingSingleFee] = useState(false)
 
   const loadAdminData = useCallback(async () => {
     try {
@@ -133,6 +177,78 @@ export default function SuperAdminPage() {
     })
     if (res.ok) {
       loadAdminData()
+    }
+  }
+
+  const openFeeEditor = (biz: AdminBusiness) => {
+    const currentBps = biz.effectiveFeeBps ?? biz.platformFeeRateBps ?? 100
+    setEditingFeeBizId(biz.id)
+    setEditFeePercent(String(Number((currentBps / 100).toFixed(2))))
+    setEditFeeDuration('5_YEARS')
+    setEditFeeNote(biz.platformFeeNote || '')
+    setFeeNotice(null)
+  }
+
+  const saveSingleFeePolicy = async (businessId: string) => {
+    setSavingSingleFee(true)
+    setFeeNotice(null)
+    try {
+      const pctNum = Number(editFeePercent)
+      const res = await fetch('/api/v1/admin/businesses', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          businessId,
+          ...(editFeeDuration !== 'RESET_STANDARD' && Number.isFinite(pctNum)
+            ? { platformFeePercent: Math.min(10, Math.max(0, pctNum)) }
+            : {}),
+          durationPreset: editFeeDuration,
+          platformFeeNote: editFeeNote.trim() || null,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setFeeNotice(data.error || 'خطا در ذخیرهٔ سیاست کارمزد.')
+        return
+      }
+      setEditingFeeBizId(null)
+      setFeeNotice('نرخ و مهلت کارمزد پلتفرم برای کسب‌وکار ذخیره شد.')
+      await loadAdminData()
+    } finally {
+      setSavingSingleFee(false)
+    }
+  }
+
+  const applyBulkCampaign = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBulkSaving(true)
+    setFeeNotice(null)
+    try {
+      const limitNum = Math.min(500, Math.max(1, parseInt(bulkLimit, 10) || 50))
+      const pctNum = Math.min(10, Math.max(0, Number(bulkRatePercent) || 0))
+      const res = await fetch('/api/v1/admin/businesses', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          limit: limitNum,
+          platformFeePercent: pctNum,
+          durationPreset: bulkDuration,
+          platformFeeNote: bulkNote.trim() || null,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setFeeNotice(data.error || 'خطا در اعمال طرح تشویقی.')
+        return
+      }
+      setFeeNotice(
+        `طرح تشویقی کارمزد برای ${toPersianDigits(String(data.updatedCount))} کسب‌وکار نخست اعمال شد.`,
+      )
+      await loadAdminData()
+    } finally {
+      setBulkSaving(false)
     }
   }
 
@@ -211,126 +327,351 @@ export default function SuperAdminPage() {
                 </p>
               </div>
               <div className="surface p-5">
-                <p className="text-xs text-slate-500">شعبه‌های ثبت‌شده</p>
-                <p className="mt-2 text-2xl font-bold tabular-nums">
-                  {toPersianDigits(String(stats.totalBranches))}
+                <p className="text-xs text-slate-500">دارای تخفیف/معافیت کارمزد</p>
+                <p className="mt-2 text-2xl font-bold text-primary tabular-nums">
+                  {toPersianDigits(String(stats.feeDiscountedBusinesses ?? 0))}
                 </p>
               </div>
               <div className="surface p-5">
-                <p className="text-xs text-slate-500">کل پرسنل و متخصصان</p>
+                <p className="text-xs text-slate-500">کل شعبه‌ها و متخصصان</p>
                 <p className="mt-2 text-2xl font-bold tabular-nums">
+                  {toPersianDigits(String(stats.totalBranches))} ·{' '}
                   {toPersianDigits(String(stats.totalStaff))}
                 </p>
               </div>
             </div>
 
+            {feeNotice && (
+              <div
+                className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900"
+                data-testid="admin-fee-feedback"
+              >
+                {feeNotice}
+              </div>
+            )}
+
+            {/* Early-Cohort Platform Fee Campaign Panel */}
+            <section
+              className="surface space-y-4 p-5"
+              data-testid="admin-bulk-fee-panel"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                    <Sparkles className="h-4 w-4 text-primary" aria-hidden />
+                    {fa.admin.bulkCampaignTitle}
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500">{fa.admin.bulkCampaignSubtitle}</p>
+                </div>
+              </div>
+
+              <form
+                onSubmit={applyBulkCampaign}
+                className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5"
+              >
+                <div>
+                  <label className="field-label">تعداد کسب‌وکار اول</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={bulkLimit}
+                    onChange={(e) => setBulkLimit(e.target.value)}
+                    className="field tabular-nums"
+                    data-testid="admin-bulk-fee-limit"
+                  />
+                </div>
+                <div>
+                  <label className="field-label">نرخ کارمزد (درصد، ۰ = رایگان)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10}
+                    step="0.1"
+                    value={bulkRatePercent}
+                    onChange={(e) => setBulkRatePercent(e.target.value)}
+                    className="field tabular-nums"
+                    data-testid="admin-bulk-fee-rate"
+                  />
+                </div>
+                <div>
+                  <label className="field-label">مدت اعتبار طرح</label>
+                  <select
+                    value={bulkDuration}
+                    onChange={(e) => setBulkDuration(e.target.value as DurationPreset)}
+                    className="field"
+                    data-testid="admin-bulk-fee-duration"
+                  >
+                    <option value="5_YEARS">۵ سال معافیت/تخفیف</option>
+                    <option value="1_YEAR">۱ سال معافیت/تخفیف</option>
+                    <option value="UNLIMITED">بدون محدودیت زمانی</option>
+                    <option value="RESET_STANDARD">بازگشت به ۱٪ استاندارد</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="field-label">توضیح طرح (نمایش در داشبورد)</label>
+                  <input
+                    type="text"
+                    value={bulkNote}
+                    onChange={(e) => setBulkNote(e.target.value)}
+                    placeholder="مثلاً: معافیت ۵ ساله ۵۰ کسب‌وکار اول"
+                    className="field"
+                    data-testid="admin-bulk-fee-note"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <Button
+                    type="submit"
+                    className="w-full whitespace-nowrap"
+                    disabled={bulkSaving}
+                    data-testid="admin-bulk-fee-apply-btn"
+                  >
+                    {bulkSaving ? 'در حال اعمال...' : 'اعمال روی N کسب‌وکار اول'}
+                  </Button>
+                </div>
+              </form>
+            </section>
+
             <div className="table-shell overflow-x-auto">
               <table className="w-full">
                 <thead className="table-head">
                   <tr>
-                    <th className="px-5 py-3 text-right font-medium">نام کسب‌وکار</th>
-                    <th className="px-5 py-3 text-right font-medium">دسته‌بندی</th>
-                    <th className="px-5 py-3 text-right font-medium">آدرس</th>
-                    <th className="px-5 py-3 text-right font-medium">آمار</th>
-                    <th className="px-5 py-3 text-right font-medium">نمایش در جستجو</th>
-                    <th className="px-5 py-3 text-right font-medium">وضعیت</th>
-                    <th className="px-5 py-3 text-center font-medium">مدیریت</th>
+                    <th className="px-4 py-3 text-right font-medium">نام کسب‌وکار</th>
+                    <th className="px-4 py-3 text-right font-medium">دسته‌بندی</th>
+                    <th className="px-4 py-3 text-right font-medium">آدرس</th>
+                    <th className="px-4 py-3 text-right font-medium">آمار</th>
+                    <th className="px-4 py-3 text-right font-medium">نمایش</th>
+                    <th className="px-4 py-3 text-right font-medium">وضعیت</th>
+                    <th className="px-4 py-3 text-right font-medium">کارمزد پلتفرم</th>
+                    <th className="px-4 py-3 text-center font-medium">مدیریت</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {businesses.map((biz) => (
-                    <tr key={biz.id} className="table-row">
-                      <td className="px-5 py-4 font-semibold text-slate-900">{biz.name}</td>
-                      <td className="px-5 py-4 text-xs text-slate-600">{biz.categoryNameFa}</td>
-                      <td className="px-5 py-4 font-mono text-xs text-primary" dir="ltr">
-                        <a href={`/${biz.slug}`} className="hover:underline">
-                          /{biz.slug}
-                        </a>
-                      </td>
-                      <td className="px-5 py-4 text-xs text-slate-600 tabular-nums">
-                        {toPersianDigits(String(biz.branchCount))} شعبه ·{' '}
-                        {toPersianDigits(String(biz.staffCount))} متخصص
-                      </td>
-                      <td className="px-5 py-4 text-xs">
-                        {biz.isPublic ? (
-                          <span className="font-semibold text-emerald-700">عمومی</span>
-                        ) : (
-                          <span className="font-semibold text-slate-500">خصوصی</span>
-                        )}
-                      </td>
-                      <td className="px-5 py-4 text-xs">
-                        <span
-                          className={`font-semibold ${
-                            biz.status === 'ACTIVE' ? 'text-emerald-700' : 'text-red-700'
-                          }`}
-                        >
-                          {biz.status === 'ACTIVE' ? 'فعال' : 'معلق'}
-                        </span>
-                      </td>
-                      <td className="px-5 py-4 text-center">
-                        <div className="flex items-center justify-center gap-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => moderate(biz.id, { isPublic: !biz.isPublic })}
-                          >
+                  {businesses.map((biz) => {
+                    const effectiveBps = biz.effectiveFeeBps ?? biz.platformFeeRateBps ?? 100
+                    const expLabel = biz.platformFeeExpiresAt
+                      ? toPersianDigits(
+                          formatJalali(toJalaliDisplay(new Date(biz.platformFeeExpiresAt))),
+                        )
+                      : 'نامحدود'
+                    const isEditing = editingFeeBizId === biz.id
+
+                    return (
+                      <Fragment key={biz.id}>
+                        <tr className="table-row" data-testid={`admin-business-row-${biz.id}`}>
+                          <td className="px-4 py-4 font-semibold text-slate-900">{biz.name}</td>
+                          <td className="px-4 py-4 text-xs text-slate-600">{biz.categoryNameFa}</td>
+                          <td className="px-4 py-4 font-mono text-xs text-primary" dir="ltr">
+                            <a href={`/${biz.slug}`} className="hover:underline">
+                              /{biz.slug}
+                            </a>
+                          </td>
+                          <td className="px-4 py-4 text-xs text-slate-600 tabular-nums">
+                            {toPersianDigits(String(biz.branchCount))} شعبه ·{' '}
+                            {toPersianDigits(String(biz.staffCount))} متخصص
+                          </td>
+                          <td className="px-4 py-4 text-xs">
                             {biz.isPublic ? (
-                              <>
-                                <EyeOff className="ml-1 h-3.5 w-3.5" aria-hidden />
-                                مخفی کردن
-                              </>
+                              <span className="font-semibold text-emerald-700">عمومی</span>
                             ) : (
-                              <>
-                                <Eye className="ml-1 h-3.5 w-3.5" aria-hidden />
-                                عمومی کردن
-                              </>
+                              <span className="font-semibold text-slate-500">خصوصی</span>
                             )}
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant={biz.status === 'ACTIVE' ? 'destructive' : 'outline'}
-                            onClick={() =>
-                              moderate(biz.id, {
-                                status: biz.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE',
-                              })
-                            }
+                          </td>
+                          <td className="px-4 py-4 text-xs">
+                            <span
+                              className={`font-semibold ${
+                                biz.status === 'ACTIVE' ? 'text-emerald-700' : 'text-red-700'
+                              }`}
+                            >
+                              {biz.status === 'ACTIVE' ? 'فعال' : 'معلق'}
+                            </span>
+                          </td>
+                          <td
+                            className="px-4 py-4 text-xs"
+                            data-testid={`admin-biz-fee-cell-${biz.id}`}
                           >
-                            <ShieldCheck className="ml-1 h-3.5 w-3.5" aria-hidden />
-                            {biz.status === 'ACTIVE' ? 'تعلیق' : 'فعالسازی'}
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                            <p
+                              className={`font-bold tabular-nums ${
+                                effectiveBps === 0
+                                  ? 'text-emerald-700'
+                                  : effectiveBps < 100
+                                    ? 'text-primary'
+                                    : 'text-slate-700'
+                              }`}
+                            >
+                              {effectiveBps === 0
+                                ? '۰٪ (رایگان)'
+                                : `${formatPercentFromBps(effectiveBps)}${
+                                    effectiveBps === 100 ? ' استاندارد' : ''
+                                  }`}
+                            </p>
+                            {effectiveBps < 100 && (
+                              <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+                                تا {expLabel}
+                              </p>
+                            )}
+                            {biz.platformFeeNote && (
+                              <p className="mt-0.5 max-w-[160px] truncate text-[11px] text-slate-500">
+                                {biz.platformFeeNote}
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-4 py-4 text-center">
+                            <div className="flex flex-wrap items-center justify-center gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  isEditing ? setEditingFeeBizId(null) : openFeeEditor(biz)
+                                }
+                                data-testid={`admin-edit-fee-${biz.id}`}
+                              >
+                                <Percent className="ml-1 h-3.5 w-3.5" aria-hidden />
+                                تنظیم کارمزد
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => moderate(biz.id, { isPublic: !biz.isPublic })}
+                              >
+                                {biz.isPublic ? (
+                                  <>
+                                    <EyeOff className="ml-1 h-3.5 w-3.5" aria-hidden />
+                                    مخفی
+                                  </>
+                                ) : (
+                                  <>
+                                    <Eye className="ml-1 h-3.5 w-3.5" aria-hidden />
+                                    عمومی
+                                  </>
+                                )}
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={biz.status === 'ACTIVE' ? 'destructive' : 'outline'}
+                                onClick={() =>
+                                  moderate(biz.id, {
+                                    status: biz.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE',
+                                  })
+                                }
+                              >
+                                <ShieldCheck className="ml-1 h-3.5 w-3.5" aria-hidden />
+                                {biz.status === 'ACTIVE' ? 'تعلیق' : 'فعالسازی'}
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                        {isEditing && (
+                          <tr
+                            className="border-b border-slate-200 bg-slate-50/80"
+                            data-testid={`admin-fee-editor-row-${biz.id}`}
+                          >
+                            <td colSpan={8} className="px-5 py-4">
+                              <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+                                <div>
+                                  <label className="field-label">نرخ کارمزد (درصد)</label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={10}
+                                    step="0.1"
+                                    value={editFeePercent}
+                                    onChange={(e) => setEditFeePercent(e.target.value)}
+                                    className="field tabular-nums"
+                                    data-testid={`admin-fee-rate-input-${biz.id}`}
+                                  />
+                                </div>
+                                <div>
+                                  <label className="field-label">مدت اعتبار</label>
+                                  <select
+                                    value={editFeeDuration}
+                                    onChange={(e) =>
+                                      setEditFeeDuration(e.target.value as DurationPreset)
+                                    }
+                                    className="field"
+                                    data-testid={`admin-fee-duration-${biz.id}`}
+                                  >
+                                    <option value="5_YEARS">۵ سال</option>
+                                    <option value="1_YEAR">۱ سال</option>
+                                    <option value="UNLIMITED">نامحدود</option>
+                                    <option value="RESET_STANDARD">بازگشت به ۱٪ استاندارد</option>
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="field-label">توضیح یا علت معافیت</label>
+                                  <input
+                                    type="text"
+                                    value={editFeeNote}
+                                    onChange={(e) => setEditFeeNote(e.target.value)}
+                                    placeholder="مثلاً: معافیت ۵ ساله ویژه همکاری"
+                                    className="field"
+                                    data-testid={`admin-fee-note-${biz.id}`}
+                                  />
+                                </div>
+                                <div className="flex items-end gap-2">
+                                  <Button
+                                    type="button"
+                                    disabled={savingSingleFee}
+                                    onClick={() => saveSingleFeePolicy(biz.id)}
+                                    data-testid={`admin-save-fee-${biz.id}`}
+                                  >
+                                    {savingSingleFee ? 'در حال ذخیره...' : 'ذخیرهٔ کارمزد'}
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={() => setEditingFeeBizId(null)}
+                                  >
+                                    انصراف
+                                  </Button>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>
 
             <div className="space-y-4 pt-2">
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
                 <div className="surface p-5">
                   <p className="text-xs text-slate-500">حجم کل تراکنش‌های تاییدشده</p>
                   <p className="mt-2 text-lg font-bold text-slate-900 tabular-nums">
-                    {toPersianDigits(
-                      new Intl.NumberFormat('en-US').format(financeMetrics.totalGrossToman),
-                    )}{' '}
-                    تومان
+                    {formatToman(financeMetrics.totalGrossToman)}
                   </p>
                 </div>
                 <div className="surface p-5">
-                  <p className="text-xs text-slate-500">درآمد کارمزد ۱٪ پلتفرم</p>
+                  <p className="text-xs text-slate-500">کارمزد پایه ۱٪ پلتفرم</p>
+                  <p
+                    className="mt-2 text-lg font-bold text-slate-800 tabular-nums"
+                    data-testid="admin-base-commission"
+                  >
+                    {formatToman(financeMetrics.totalBasePlatformFeeToman)}
+                  </p>
+                </div>
+                <div className="surface p-5">
+                  <p className="text-xs text-slate-500">تخفیف و معافیت کارمزد</p>
+                  <p
+                    className="mt-2 text-lg font-bold text-primary tabular-nums"
+                    data-testid="admin-fee-discount"
+                  >
+                    {formatToman(financeMetrics.totalPlatformFeeDiscountToman)}
+                  </p>
+                </div>
+                <div className="surface p-5">
+                  <p className="text-xs text-slate-500">کارمزد خالص کسری پلتفرم</p>
                   <p
                     className="mt-2 text-lg font-bold text-emerald-700 tabular-nums"
                     data-testid="admin-1pct-commission"
                   >
-                    {toPersianDigits(
-                      new Intl.NumberFormat('en-US').format(
-                        financeMetrics.totalPlatformFee1PctToman,
-                      ),
-                    )}{' '}
-                    تومان
+                    {formatToman(financeMetrics.totalPlatformFee1PctToman)}
                   </p>
                 </div>
                 <div className="surface p-5">
@@ -369,8 +710,7 @@ export default function SuperAdminPage() {
                             {p.businessName}
                           </td>
                           <td className="px-5 py-3.5 text-xs font-bold tabular-nums">
-                            {toPersianDigits(new Intl.NumberFormat('en-US').format(p.amountToman))}{' '}
-                            تومان
+                            {formatToman(p.amountToman)}
                           </td>
                           <td className="px-5 py-3.5 font-mono text-xs text-slate-600" dir="ltr">
                             {p.shebaNumber}
@@ -445,7 +785,7 @@ export default function SuperAdminPage() {
                       </a>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3 border-b border-slate-100 bg-slate-50/50 p-4 md:grid-cols-4">
+                    <div className="grid grid-cols-2 gap-3 border-b border-slate-100 bg-slate-50/50 p-4 md:grid-cols-6">
                       <div>
                         <p className="text-[11px] text-slate-500">کل کاربران ثبت‌نام‌شده</p>
                         <p className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
@@ -465,14 +805,21 @@ export default function SuperAdminPage() {
                         </p>
                       </div>
                       <div>
-                        <p className="text-[11px] text-slate-500">درآمد خالص ۶ ماه</p>
-                        <p className="mt-1 text-lg font-bold text-emerald-700 tabular-nums">
-                          {toPersianDigits(
-                            new Intl.NumberFormat('en-US').format(
-                              monthlyReport.totals.netRevenueToman,
-                            ),
-                          )}{' '}
-                          تومان
+                        <p className="text-[11px] text-slate-500">کارمزد پایه ۱٪</p>
+                        <p className="mt-1 text-base font-bold text-slate-800 tabular-nums">
+                          {formatToman(monthlyReport.totals.basePlatformFeeToman)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500">تخفیف کارمزد</p>
+                        <p className="mt-1 text-base font-bold text-primary tabular-nums">
+                          {formatToman(monthlyReport.totals.platformFeeDiscountToman)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-slate-500">کارمزد خالص کسری</p>
+                        <p className="mt-1 text-base font-bold text-emerald-700 tabular-nums">
+                          {formatToman(monthlyReport.totals.platformFee1PctToman)}
                         </p>
                       </div>
                     </div>
@@ -487,10 +834,12 @@ export default function SuperAdminPage() {
                           <th className="px-4 py-3 text-right font-medium">کل / تاییدشده</th>
                           <th className="px-4 py-3 text-right font-medium">لغو و رد (نرخ)</th>
                           <th className="px-4 py-3 text-right font-medium">درآمد خالص</th>
-                          <th className="px-4 py-3 text-right font-medium">کارمزد ۱٪</th>
+                          <th className="px-4 py-3 text-right font-medium">کارمزد پایه ۱٪</th>
+                          <th className="px-4 py-3 text-right font-medium">تخفیف کارمزد</th>
+                          <th className="px-4 py-3 text-right font-medium">کارمزد خالص کسری</th>
                         </tr>
                       </thead>
-                      <tbody>
+                      <tbody data-testid="admin-monthly-report-table-body">
                         {monthlyReport.months
                           .slice()
                           .reverse()
@@ -519,16 +868,16 @@ export default function SuperAdminPage() {
                                 {toPersianDigits(String(m.cancellationRatePct))}٪)
                               </td>
                               <td className="px-4 py-3 text-xs font-bold text-emerald-700 tabular-nums">
-                                {toPersianDigits(
-                                  new Intl.NumberFormat('en-US').format(m.netRevenueToman),
-                                )}{' '}
-                                تومان
+                                {formatToman(m.netRevenueToman)}
+                              </td>
+                              <td className="px-4 py-3 text-xs text-slate-700 tabular-nums">
+                                {formatToman(m.basePlatformFeeToman)}
+                              </td>
+                              <td className="px-4 py-3 text-xs font-semibold text-primary tabular-nums">
+                                {formatToman(m.platformFeeDiscountToman)}
                               </td>
                               <td className="px-4 py-3 text-xs font-semibold text-amber-700 tabular-nums">
-                                {toPersianDigits(
-                                  new Intl.NumberFormat('en-US').format(m.platformFee1PctToman),
-                                )}{' '}
-                                تومان
+                                {formatToman(m.platformFee1PctToman)}
                               </td>
                             </tr>
                           ))}

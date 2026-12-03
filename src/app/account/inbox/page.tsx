@@ -120,7 +120,7 @@ export default function CustomerInboxPage() {
     return (
       <div className="mx-auto max-w-lg p-8 text-center">
         <p className="text-sm text-slate-600">{fa.chat.loginRequired}</p>
-        <Link href="/auth" className="mt-3 inline-block text-primary hover:underline">
+        <Link href="/auth?next=/account/inbox" className="mt-3 inline-block text-primary hover:underline">
           {fa.chat.goToLogin}
         </Link>
       </div>
@@ -137,10 +137,13 @@ export default function CustomerInboxPage() {
           <h1 className="mt-2 text-2xl font-bold text-slate-900">{fa.chat.customerTitle}</h1>
           <p className="mt-1 text-sm text-slate-500">{fa.chat.customerSubtitle}</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <span className="rounded-full bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary">
             {toPersianDigits(String(totalUnread))} {fa.chat.unread}
           </span>
+          <Link href="/account" className="text-sm font-medium text-slate-700 hover:text-primary hover:underline">
+            نوبت‌های من
+          </Link>
           <Link href="/" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
             بازگشت به صفحهٔ اصلی
             <ArrowRight className="h-4 w-4" aria-hidden />

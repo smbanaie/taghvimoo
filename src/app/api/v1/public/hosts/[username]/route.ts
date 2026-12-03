@@ -171,12 +171,11 @@ export async function GET(
       })
     }
 
-    // 3. Fallback: lookup user by id (P0 compatibility)
-    let hostId = DEMO_HOST_ID
-    let hostName = 'دکتر احمد احمدی'
+    // 3. Fallback: lookup real User by id (or DEMO_HOST_ID for legacy compatibility)
+    let foundHostId: string | null = rawSlug === DEMO_HOST_ID ? DEMO_HOST_ID : null
+    let hostName = 'میزبان'
     const hostTitle = 'متخصص مشاوره'
-    const hostBio =
-      'متخصص مشاوره با بیش از ۱۰ سال تجربه در برنامه‌ریزی شخصی و مشاوره سازمانی.'
+    const hostBio = 'رزرو آنلاین نوبت در time-table.ir'
 
     if (await isDatabaseReady()) {
       const foundUser = await prisma.user.findUnique({
@@ -184,18 +183,25 @@ export async function GET(
         select: { id: true, name: true },
       })
       if (foundUser) {
-        hostId = foundUser.id
+        foundHostId = foundUser.id
         hostName = foundUser.name || rawSlug
       }
     } else {
       const memUser = findUserByIdInMemory(rawSlug)
       if (memUser) {
-        hostId = memUser.id
+        foundHostId = memUser.id
         hostName = memUser.name || rawSlug
       }
     }
 
-    const hostServices = (await listServicesForHost(hostId)).filter(
+    if (!foundHostId) {
+      return NextResponse.json(
+        { error: 'صفحهٔ کسب‌وکار یا میزبان مورد نظر یافت نشد.' },
+        { status: 404 },
+      )
+    }
+
+    const hostServices = (await listServicesForHost(foundHostId)).filter(
       (s) => s.isActive,
     )
 
@@ -230,7 +236,7 @@ export async function GET(
 
     return NextResponse.json({
       host: {
-        id: hostId,
+        id: foundHostId,
         slug: rawSlug,
         name: hostName,
         title: hostTitle,

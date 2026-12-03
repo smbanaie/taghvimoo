@@ -10,8 +10,8 @@ import { listAllBookingsInMemory } from '@/lib/bookings/store'
 import { listServicesForHost } from '@/lib/event-types/repository'
 import { getFinanceMemState } from '@/lib/finance/store'
 import { jalaliMonthName, toJalaliDisplay, toPersianDigits } from '@/lib/jalali/adapter'
-import { calculatePlatformFeeToman } from '@/lib/ledger/fee'
-import { requireBusinessRole } from '@/lib/tenants/repository'
+import { calculatePlatformFeeToman, resolveEffectivePlatformFeeBps } from '@/lib/ledger/fee'
+import { getBusinessById, requireBusinessRole } from '@/lib/tenants/repository'
 import { getTenantMemState } from '@/lib/tenants/store'
 
 const REPORT_ROLES = ['OWNER', 'ADMIN', 'BRANCH_MANAGER'] as const
@@ -38,6 +38,8 @@ export interface BusinessMonthlyRow extends MonthlyBucketDescriptor {
   netRevenueToman: number
   onlineRevenueToman: number
   cashRevenueToman: number
+  basePlatformFeeToman: number
+  platformFeeDiscountToman: number
   platformFee1PctToman: number
   merchantNetToman: number
   payoutRequestedToman: number
@@ -53,7 +55,37 @@ export interface PlatformMonthlyRow extends MonthlyBucketDescriptor {
   cancellationRatePct: number
   grossRevenueToman: number
   netRevenueToman: number
+  basePlatformFeeToman: number
+  platformFeeDiscountToman: number
   platformFee1PctToman: number
+}
+
+function resolveSnapshotFees(params: {
+  netAmountToman: number
+  basePlatformFeeToman?: number | null
+  platformFeeDiscountToman?: number | null
+  platformFeeToman?: number | null
+}) {
+  const defaultBase = calculatePlatformFeeToman(params.netAmountToman)
+  const rawBase = params.basePlatformFeeToman ?? 0
+  const rawDiscount = params.platformFeeDiscountToman ?? 0
+  const rawNetFee = params.platformFeeToman
+
+  const hasExplicitPolicySnapshot = rawBase > 0 || rawDiscount > 0
+  const basePlatformFeeToman = rawBase > 0 ? rawBase : defaultBase
+  const platformFeeToman = hasExplicitPolicySnapshot
+    ? (rawNetFee ?? 0)
+    : rawNetFee !== undefined && rawNetFee !== null && rawNetFee > 0
+      ? rawNetFee
+      : defaultBase
+  const platformFeeDiscountToman =
+    rawDiscount > 0 ? rawDiscount : Math.max(0, basePlatformFeeToman - platformFeeToman)
+
+  return {
+    basePlatformFeeToman,
+    platformFeeDiscountToman,
+    platformFeeToman,
+  }
 }
 
 function getJalaliMonthKey(date: Date): { key: string; jy: number; jm: number } {
@@ -141,7 +173,10 @@ export async function getBusinessMonthlyManagementReport(params: {
   }
 
   const monthsCount = Math.min(Math.max(params.months ?? 6, 1), 24)
-  const services = await listServicesForHost('', params.businessId)
+  const [services, biz] = await Promise.all([
+    listServicesForHost('', params.businessId),
+    getBusinessById(params.businessId),
+  ])
   const priceByService = new Map(services.map((s) => [s.id, s.priceToman]))
 
   interface BookingStatItem {
@@ -153,11 +188,15 @@ export async function getBusinessMonthlyManagementReport(params: {
     grossAmountToman: number
     discountAmountToman: number
     netAmountToman: number
+    basePlatformFeeToman: number
+    platformFeeDiscountToman: number
     platformFeeToman: number
   }
   interface MembershipStatItem {
     createdAt: Date
     amountToman: number
+    basePlatformFeeToman: number
+    platformFeeDiscountToman: number
     platformFeeToman: number
   }
   interface PayoutStatItem {
@@ -182,6 +221,12 @@ export async function getBusinessMonthlyManagementReport(params: {
         const gross = b.grossAmountToman ?? fallbackGross
         const discount = b.discountAmountToman ?? 0
         const net = b.netAmountToman ?? Math.max(0, gross - discount)
+        const fee = resolveSnapshotFees({
+          netAmountToman: net,
+          basePlatformFeeToman: b.basePlatformFeeToman,
+          platformFeeDiscountToman: b.platformFeeDiscountToman,
+          platformFeeToman: b.platformFeeToman,
+        })
         return {
           customerKey: normalizeCustomerIdentity(b.customerId, b.attendeePhone),
           createdAt: b.createdAt,
@@ -191,7 +236,9 @@ export async function getBusinessMonthlyManagementReport(params: {
           grossAmountToman: gross,
           discountAmountToman: discount,
           netAmountToman: net,
-          platformFeeToman: b.platformFeeToman ?? calculatePlatformFeeToman(net),
+          basePlatformFeeToman: fee.basePlatformFeeToman,
+          platformFeeDiscountToman: fee.platformFeeDiscountToman,
+          platformFeeToman: fee.platformFeeToman,
         }
       })
 
@@ -203,10 +250,18 @@ export async function getBusinessMonthlyManagementReport(params: {
       .filter((m) => m.businessId === params.businessId)
       .map((m) => {
         const amount = planPrices.get(m.planId) ?? 0
+        const fee = resolveSnapshotFees({
+          netAmountToman: amount,
+          basePlatformFeeToman: m.basePlatformFeeToman,
+          platformFeeDiscountToman: m.platformFeeDiscountToman,
+          platformFeeToman: m.platformFeeToman,
+        })
         return {
           createdAt: m.createdAt,
           amountToman: amount,
-          platformFeeToman: calculatePlatformFeeToman(amount),
+          basePlatformFeeToman: fee.basePlatformFeeToman,
+          platformFeeDiscountToman: fee.platformFeeDiscountToman,
+          platformFeeToman: fee.platformFeeToman,
         }
       })
 
@@ -245,6 +300,12 @@ export async function getBusinessMonthlyManagementReport(params: {
     bookings = dbBookings.map((b) => {
       const gross = b.grossAmountToman || b.eventType?.priceToman || 0
       const net = b.netAmountToman || Math.max(0, gross - b.discountAmountToman)
+      const fee = resolveSnapshotFees({
+        netAmountToman: net,
+        basePlatformFeeToman: b.basePlatformFeeToman,
+        platformFeeDiscountToman: b.platformFeeDiscountToman,
+        platformFeeToman: b.platformFeeToman,
+      })
       return {
         customerKey: normalizeCustomerIdentity(b.customerId, b.attendeePhone),
         createdAt: b.createdAt,
@@ -254,16 +315,26 @@ export async function getBusinessMonthlyManagementReport(params: {
         grossAmountToman: gross,
         discountAmountToman: b.discountAmountToman,
         netAmountToman: net,
-        platformFeeToman: b.platformFeeToman || calculatePlatformFeeToman(net),
+        basePlatformFeeToman: fee.basePlatformFeeToman,
+        platformFeeDiscountToman: fee.platformFeeDiscountToman,
+        platformFeeToman: fee.platformFeeToman,
       }
     })
 
     memberships = dbMemberships.map((m) => {
       const amount = m.plan?.priceToman ?? 0
+      const fee = resolveSnapshotFees({
+        netAmountToman: amount,
+        basePlatformFeeToman: m.basePlatformFeeToman,
+        platformFeeDiscountToman: m.platformFeeDiscountToman,
+        platformFeeToman: m.platformFeeToman,
+      })
       return {
         createdAt: m.createdAt,
         amountToman: amount,
-        platformFeeToman: calculatePlatformFeeToman(amount),
+        basePlatformFeeToman: fee.basePlatformFeeToman,
+        platformFeeDiscountToman: fee.platformFeeDiscountToman,
+        platformFeeToman: fee.platformFeeToman,
       }
     })
 
@@ -306,6 +377,8 @@ export async function getBusinessMonthlyManagementReport(params: {
       netRevenueToman: 0,
       onlineRevenueToman: 0,
       cashRevenueToman: 0,
+      basePlatformFeeToman: 0,
+      platformFeeDiscountToman: 0,
       platformFee1PctToman: 0,
       merchantNetToman: 0,
       payoutRequestedToman: 0,
@@ -335,6 +408,8 @@ export async function getBusinessMonthlyManagementReport(params: {
       row.grossRevenueToman += b.grossAmountToman
       row.discountToman += b.discountAmountToman
       row.netRevenueToman += b.netAmountToman
+      row.basePlatformFeeToman += b.basePlatformFeeToman
+      row.platformFeeDiscountToman += b.platformFeeDiscountToman
       row.platformFee1PctToman += b.platformFeeToman
       if (b.paymentMethod === 'ONLINE') row.onlineRevenueToman += b.netAmountToman
       if (b.paymentMethod === 'CASH') row.cashRevenueToman += b.netAmountToman
@@ -349,6 +424,8 @@ export async function getBusinessMonthlyManagementReport(params: {
     row.grossRevenueToman += m.amountToman
     row.netRevenueToman += m.amountToman
     row.onlineRevenueToman += m.amountToman
+    row.basePlatformFeeToman += m.basePlatformFeeToman
+    row.platformFeeDiscountToman += m.platformFeeDiscountToman
     row.platformFee1PctToman += m.platformFeeToman
   }
 
@@ -385,6 +462,8 @@ export async function getBusinessMonthlyManagementReport(params: {
       netRevenueToman: acc.netRevenueToman + r.netRevenueToman,
       onlineRevenueToman: acc.onlineRevenueToman + r.onlineRevenueToman,
       cashRevenueToman: acc.cashRevenueToman + r.cashRevenueToman,
+      basePlatformFeeToman: acc.basePlatformFeeToman + r.basePlatformFeeToman,
+      platformFeeDiscountToman: acc.platformFeeDiscountToman + r.platformFeeDiscountToman,
       platformFee1PctToman: acc.platformFee1PctToman + r.platformFee1PctToman,
       merchantNetToman: acc.merchantNetToman + r.merchantNetToman,
       payoutRequestedToman: acc.payoutRequestedToman + r.payoutRequestedToman,
@@ -401,6 +480,8 @@ export async function getBusinessMonthlyManagementReport(params: {
       netRevenueToman: 0,
       onlineRevenueToman: 0,
       cashRevenueToman: 0,
+      basePlatformFeeToman: 0,
+      platformFeeDiscountToman: 0,
       platformFee1PctToman: 0,
       merchantNetToman: 0,
       payoutRequestedToman: 0,
@@ -418,6 +499,14 @@ export async function getBusinessMonthlyManagementReport(params: {
   const prev = currentIdx > 0 ? months[currentIdx - 1] : undefined
 
   return {
+    feePolicy: biz
+      ? {
+          platformFeeRateBps: biz.platformFeeRateBps,
+          effectiveFeeBps: resolveEffectivePlatformFeeBps(biz),
+          platformFeeExpiresAt: biz.platformFeeExpiresAt,
+          platformFeeNote: biz.platformFeeNote,
+        }
+      : null,
     months,
     totals: {
       ...totals,
@@ -433,12 +522,20 @@ export async function getPlatformMonthlyManagementReport(monthsCount = 6) {
 
   let usersCreated: Date[] = []
   let businessesCreated: Date[] = []
-  let memberships: Array<{ createdAt: Date; amountToman: number; platformFeeToman: number }> = []
+  let memberships: Array<{
+    createdAt: Date
+    amountToman: number
+    basePlatformFeeToman: number
+    platformFeeDiscountToman: number
+    platformFeeToman: number
+  }> = []
   let bookings: Array<{
     startTime: Date
     status: string
     grossAmountToman: number
     netAmountToman: number
+    basePlatformFeeToman: number
+    platformFeeDiscountToman: number
     platformFeeToman: number
   }> = []
 
@@ -454,22 +551,38 @@ export async function getPlatformMonthlyManagementReport(monthsCount = 6) {
     )
     memberships = Array.from(finState.customerMemberships.values()).map((m) => {
       const amount = planPrices.get(m.planId) ?? 0
+      const fee = resolveSnapshotFees({
+        netAmountToman: amount,
+        basePlatformFeeToman: m.basePlatformFeeToman,
+        platformFeeDiscountToman: m.platformFeeDiscountToman,
+        platformFeeToman: m.platformFeeToman,
+      })
       return {
         createdAt: m.createdAt,
         amountToman: amount,
-        platformFeeToman: calculatePlatformFeeToman(amount),
+        basePlatformFeeToman: fee.basePlatformFeeToman,
+        platformFeeDiscountToman: fee.platformFeeDiscountToman,
+        platformFeeToman: fee.platformFeeToman,
       }
     })
 
     bookings = listAllBookingsInMemory().map((b) => {
       const gross = b.grossAmountToman ?? 0
       const net = b.netAmountToman ?? Math.max(0, gross - (b.discountAmountToman ?? 0))
+      const fee = resolveSnapshotFees({
+        netAmountToman: net,
+        basePlatformFeeToman: b.basePlatformFeeToman,
+        platformFeeDiscountToman: b.platformFeeDiscountToman,
+        platformFeeToman: b.platformFeeToman,
+      })
       return {
         startTime: b.startTime,
         status: b.status,
         grossAmountToman: gross,
         netAmountToman: net,
-        platformFeeToman: b.platformFeeToman ?? calculatePlatformFeeToman(net),
+        basePlatformFeeToman: fee.basePlatformFeeToman,
+        platformFeeDiscountToman: fee.platformFeeDiscountToman,
+        platformFeeToman: fee.platformFeeToman,
       }
     })
   } else {
@@ -485,6 +598,8 @@ export async function getPlatformMonthlyManagementReport(monthsCount = 6) {
           status: true,
           grossAmountToman: true,
           netAmountToman: true,
+          basePlatformFeeToman: true,
+          platformFeeDiscountToman: true,
           platformFeeToman: true,
         },
       }),
@@ -494,19 +609,37 @@ export async function getPlatformMonthlyManagementReport(monthsCount = 6) {
     businessesCreated = dbBusinesses.map((b) => b.createdAt)
     memberships = dbMemberships.map((m) => {
       const amount = m.plan?.priceToman ?? 0
+      const fee = resolveSnapshotFees({
+        netAmountToman: amount,
+        basePlatformFeeToman: m.basePlatformFeeToman,
+        platformFeeDiscountToman: m.platformFeeDiscountToman,
+        platformFeeToman: m.platformFeeToman,
+      })
       return {
         createdAt: m.createdAt,
         amountToman: amount,
-        platformFeeToman: calculatePlatformFeeToman(amount),
+        basePlatformFeeToman: fee.basePlatformFeeToman,
+        platformFeeDiscountToman: fee.platformFeeDiscountToman,
+        platformFeeToman: fee.platformFeeToman,
       }
     })
-    bookings = dbBookings.map((b) => ({
-      startTime: b.startTime,
-      status: b.status,
-      grossAmountToman: b.grossAmountToman,
-      netAmountToman: b.netAmountToman,
-      platformFeeToman: b.platformFeeToman || calculatePlatformFeeToman(b.netAmountToman),
-    }))
+    bookings = dbBookings.map((b) => {
+      const fee = resolveSnapshotFees({
+        netAmountToman: b.netAmountToman,
+        basePlatformFeeToman: b.basePlatformFeeToman,
+        platformFeeDiscountToman: b.platformFeeDiscountToman,
+        platformFeeToman: b.platformFeeToman,
+      })
+      return {
+        startTime: b.startTime,
+        status: b.status,
+        grossAmountToman: b.grossAmountToman,
+        netAmountToman: b.netAmountToman,
+        basePlatformFeeToman: fee.basePlatformFeeToman,
+        platformFeeDiscountToman: fee.platformFeeDiscountToman,
+        platformFeeToman: fee.platformFeeToman,
+      }
+    })
   }
 
   const extraKeys = bookings.map((b) => getJalaliMonthKey(b.startTime).key)
@@ -525,6 +658,8 @@ export async function getPlatformMonthlyManagementReport(monthsCount = 6) {
       cancellationRatePct: 0,
       grossRevenueToman: 0,
       netRevenueToman: 0,
+      basePlatformFeeToman: 0,
+      platformFeeDiscountToman: 0,
       platformFee1PctToman: 0,
     })
   }
@@ -543,6 +678,8 @@ export async function getPlatformMonthlyManagementReport(monthsCount = 6) {
     row.newMembershipsCount += 1
     row.grossRevenueToman += m.amountToman
     row.netRevenueToman += m.amountToman
+    row.basePlatformFeeToman += m.basePlatformFeeToman
+    row.platformFeeDiscountToman += m.platformFeeDiscountToman
     row.platformFee1PctToman += m.platformFeeToman
   }
   for (const b of bookings) {
@@ -555,6 +692,8 @@ export async function getPlatformMonthlyManagementReport(monthsCount = 6) {
     } else {
       row.grossRevenueToman += b.grossAmountToman
       row.netRevenueToman += b.netAmountToman
+      row.basePlatformFeeToman += b.basePlatformFeeToman
+      row.platformFeeDiscountToman += b.platformFeeDiscountToman
       row.platformFee1PctToman += b.platformFeeToman
     }
   }
@@ -578,6 +717,8 @@ export async function getPlatformMonthlyManagementReport(monthsCount = 6) {
         acc.cancelledOrRejectedBookings + r.cancelledOrRejectedBookings,
       grossRevenueToman: acc.grossRevenueToman + r.grossRevenueToman,
       netRevenueToman: acc.netRevenueToman + r.netRevenueToman,
+      basePlatformFeeToman: acc.basePlatformFeeToman + r.basePlatformFeeToman,
+      platformFeeDiscountToman: acc.platformFeeDiscountToman + r.platformFeeDiscountToman,
       platformFee1PctToman: acc.platformFee1PctToman + r.platformFee1PctToman,
     }),
     {
@@ -589,6 +730,8 @@ export async function getPlatformMonthlyManagementReport(monthsCount = 6) {
       cancelledOrRejectedBookings: 0,
       grossRevenueToman: 0,
       netRevenueToman: 0,
+      basePlatformFeeToman: 0,
+      platformFeeDiscountToman: 0,
       platformFee1PctToman: 0,
     },
   )

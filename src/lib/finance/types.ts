@@ -31,6 +31,8 @@ export interface PaymentTransactionRecord {
   authority: string
   refId: string | null
   amountToman: number
+  basePlatformFeeToman?: number
+  platformFeeDiscountToman?: number
   platformFeeToman: number
   merchantNetToman: number
   status: TransactionStatusKind
@@ -104,6 +106,9 @@ export interface CustomerMembershipRecord {
   startsAt: Date
   expiresAt: Date
   status: MembershipStatusKind
+  basePlatformFeeToman?: number
+  platformFeeDiscountToman?: number
+  platformFeeToman?: number
   createdAt: Date
   updatedAt: Date
 }

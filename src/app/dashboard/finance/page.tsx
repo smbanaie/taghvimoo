@@ -1,8 +1,8 @@
 // src/app/dashboard/finance/page.tsx
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Landmark, Wallet } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowDownLeft, ArrowUpRight, Landmark, Percent, Wallet } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { formatJalali, toJalaliDisplay, toPersianDigits } from '@/lib/jalali/adapter'
 import { fa } from '@/lib/translations/fa'
@@ -33,9 +33,17 @@ interface FinanceSummary {
   balanceToman: number
   onlineRevenueToman: number
   cashRevenueToman: number
+  totalBasePlatformFeeToman?: number
+  totalPlatformFeeDiscountToman?: number
   totalPlatformFeeToman: number
   cashFeeOwedToman: number
   totalPaidOutToman: number
+  feePolicy?: {
+    platformFeeRateBps: number
+    effectiveFeeBps: number
+    platformFeeExpiresAt: string | null
+    platformFeeNote: string | null
+  } | null
   ledger: LedgerRow[]
   payouts: PayoutRow[]
 }
@@ -74,13 +82,16 @@ export default function FinanceDashboardPage() {
 
   const [amountToman, setAmountToman] = useState('100000')
   const [shebaNumber, setShebaNumber] = useState('')
+  const loadSeqRef = useRef(0)
 
   const loadFinance = useCallback(async (bizId: string) => {
     if (!bizId) return
+    const seq = ++loadSeqRef.current
     const res = await fetch(`/api/v1/finance?businessId=${encodeURIComponent(bizId)}`, {
       credentials: 'include',
     })
     const data = await res.json()
+    if (seq !== loadSeqRef.current) return
     if (res.ok) {
       setSummary(data)
       setError(null)
@@ -90,17 +101,24 @@ export default function FinanceDashboardPage() {
   }, [])
 
   useEffect(() => {
+    let active = true
     fetch('/api/v1/businesses', { credentials: 'include' })
       .then((r) => r.json())
       .then((data) => {
+        if (!active) return
         const list: BusinessItem[] = Array.isArray(data.businesses) ? data.businesses : []
         setBusinesses(list)
         if (list.length > 0) {
-          setSelectedBusinessId(list[0].id)
+          setSelectedBusinessId((prev) => prev || list[0].id)
           loadFinance(list[0].id)
         }
       })
-      .finally(() => setLoading(false))
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
   }, [loadFinance])
 
   const handlePayoutSubmit = async (e: React.FormEvent) => {
@@ -179,6 +197,35 @@ export default function FinanceDashboardPage() {
 
       {summary && (
         <>
+          {summary.feePolicy && summary.feePolicy.effectiveFeeBps < 100 && (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs text-emerald-950"
+              data-testid="finance-fee-waiver-banner"
+            >
+              <div className="flex items-center gap-2 font-semibold">
+                <Percent className="h-4 w-4 text-emerald-700" aria-hidden />
+                <span>
+                  طرح ویژهٔ کارمزد فعال: نرخ فعلی{' '}
+                  {summary.feePolicy.effectiveFeeBps === 0
+                    ? '۰٪ (رایگان)'
+                    : `${toPersianDigits(String(Number((summary.feePolicy.effectiveFeeBps / 100).toFixed(2))))}٪`}
+                  {summary.feePolicy.platformFeeNote
+                    ? ` — ${summary.feePolicy.platformFeeNote}`
+                    : ''}
+                </span>
+              </div>
+              <span className="text-[11px] text-emerald-800 tabular-nums">
+                {summary.feePolicy.platformFeeExpiresAt
+                  ? `معتبر تا ${toPersianDigits(
+                      formatJalali(
+                        toJalaliDisplay(new Date(summary.feePolicy.platformFeeExpiresAt)),
+                      ),
+                    )}`
+                  : 'بدون محدودیت زمانی'}
+              </span>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="surface p-5">
               <p className="flex items-center gap-1.5 text-xs text-slate-500">
@@ -206,8 +253,18 @@ export default function FinanceDashboardPage() {
             </div>
             <div className="surface p-5">
               <p className="text-xs text-slate-500">{fa.finance.platformFee1Pct}</p>
-              <p className="mt-2 text-xl font-bold text-amber-700 tabular-nums">
+              <p
+                className="mt-2 text-xl font-bold text-amber-700 tabular-nums"
+                data-testid="finance-net-fee-value"
+              >
                 {formatToman(summary.totalPlatformFeeToman)}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                پایه ۱٪: {formatToman(summary.totalBasePlatformFeeToman ?? summary.totalPlatformFeeToman)}{' '}
+                · تخفیف:{' '}
+                <span className="font-semibold text-emerald-700">
+                  {formatToman(summary.totalPlatformFeeDiscountToman ?? 0)}
+                </span>
               </p>
             </div>
           </div>

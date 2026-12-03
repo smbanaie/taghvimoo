@@ -42,7 +42,9 @@ export async function GET(req: NextRequest) {
       'نرخ لغو (٪)',
       'حجم ناخالص (تومان)',
       'درآمد خالص (تومان)',
-      'کارمزد ۱٪ پلتفرم (تومان)',
+      'کارمزد پایه ۱٪ (تومان)',
+      'تخفیف کارمزد پلتفرم (تومان)',
+      'کارمزد خالص کسری (تومان)',
     ].join(',')
 
     const lines = result.months.map((r) =>
@@ -58,6 +60,8 @@ export async function GET(req: NextRequest) {
         safeCsvCell(r.cancellationRatePct),
         safeCsvCell(r.grossRevenueToman),
         safeCsvCell(r.netRevenueToman),
+        safeCsvCell(r.basePlatformFeeToman),
+        safeCsvCell(r.platformFeeDiscountToman),
         safeCsvCell(r.platformFee1PctToman),
       ].join(','),
     )

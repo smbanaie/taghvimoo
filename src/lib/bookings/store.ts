@@ -36,6 +36,8 @@ export interface BookingRecord {
   grossAmountToman?: number
   discountAmountToman?: number
   netAmountToman?: number
+  basePlatformFeeToman?: number
+  platformFeeDiscountToman?: number
   platformFeeToman?: number
   couponId?: string | null
   customerMembershipId?: string | null

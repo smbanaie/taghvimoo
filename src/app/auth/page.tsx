@@ -12,10 +12,17 @@ export default function PhoneLoginPage() {
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null)
   const [loading, setLoading] = useState(false)
 
+  const [nextPath, setNextPath] = useState('/dashboard')
+
   useEffect(() => {
     try {
-      const refParam = new URLSearchParams(window.location.search).get('ref')
+      const sp = new URLSearchParams(window.location.search)
+      const refParam = sp.get('ref')
       if (refParam) setReferralCode(refParam.trim().toUpperCase())
+      const nextParam = sp.get('next')
+      if (nextParam && nextParam.startsWith('/') && !nextParam.startsWith('//')) {
+        setNextPath(nextParam)
+      }
     } catch {
       // ignore
     }
@@ -73,16 +80,16 @@ export default function PhoneLoginPage() {
       }
 
       setMessage({ text: data.message, type: 'success' })
-      // Redirect to dashboard after successful login
+      // Redirect to target destination (default /dashboard) after successful login
       setTimeout(() => {
-        window.location.href = '/dashboard'
+        window.location.href = nextPath
       }, 1000)
     } catch {
       setMessage({ text: 'خطا در برقراری اتصال به سرور.', type: 'error' })
     } finally {
       setLoading(false)
     }
-  }, [phone, code, referralCode])
+  }, [phone, code, referralCode, nextPath])
 
   return (
     <div className="relative flex min-h-screen flex-col bg-[#FAFAF8]" data-testid="auth-page">

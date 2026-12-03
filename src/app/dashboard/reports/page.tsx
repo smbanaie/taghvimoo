@@ -1,10 +1,10 @@
 // src/app/dashboard/reports/page.tsx
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
-import { BarChart3, CalendarRange, Download, TrendingUp, UserPlus, XCircle } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { BarChart3, CalendarRange, Download, Percent, TrendingUp, UserPlus, XCircle } from 'lucide-react'
 import { JalaliDatePicker } from '@/components/ui/jalali-date-picker'
-import { toPersianDigits } from '@/lib/jalali/adapter'
+import { formatJalali, toJalaliDisplay, toPersianDigits } from '@/lib/jalali/adapter'
 import { fa } from '@/lib/translations/fa'
 
 interface BusinessItem {
@@ -35,6 +35,8 @@ interface ReportData {
     onlineRevenueToman: number
     cashRevenueToman: number
     membershipBookingsCount: number
+    basePlatformFeeToman?: number
+    platformFeeDiscountToman?: number
     platformFee1PctToman: number
     merchantNetToman: number
   }
@@ -51,6 +53,13 @@ interface ReportData {
     bookingsCount: number
     netRevenueToman: number
   }>
+}
+
+interface FeePolicyInfo {
+  platformFeeRateBps: number
+  effectiveFeeBps: number
+  platformFeeExpiresAt: string | null
+  platformFeeNote: string | null
 }
 
 interface BusinessMonthlyRow {
@@ -70,12 +79,15 @@ interface BusinessMonthlyRow {
   netRevenueToman: number
   onlineRevenueToman: number
   cashRevenueToman: number
+  basePlatformFeeToman: number
+  platformFeeDiscountToman: number
   platformFee1PctToman: number
   merchantNetToman: number
   payoutRequestedToman: number
 }
 
 interface MonthlyReportResponse {
+  feePolicy?: FeePolicyInfo | null
   months: BusinessMonthlyRow[]
   totals: {
     newCustomersCount: number
@@ -90,6 +102,8 @@ interface MonthlyReportResponse {
     netRevenueToman: number
     onlineRevenueToman: number
     cashRevenueToman: number
+    basePlatformFeeToman: number
+    platformFeeDiscountToman: number
     platformFee1PctToman: number
     merchantNetToman: number
     payoutRequestedToman: number
@@ -118,6 +132,7 @@ export default function ReportsDashboardPage() {
   const [report, setReport] = useState<ReportData | null>(null)
   const [monthlyReport, setMonthlyReport] = useState<MonthlyReportResponse | null>(null)
   const [loading, setLoading] = useState(true)
+  const reportSeqRef = useRef(0)
 
   const loadFilters = useCallback(async (bizId: string) => {
     const [bRes, sRes] = await Promise.all([
@@ -157,11 +172,13 @@ export default function ReportsDashboardPage() {
   const loadReport = useCallback(
     async (bizId: string) => {
       if (!bizId) return
+      const seq = ++reportSeqRef.current
       const [res, mRes] = await Promise.all([
         fetch(`/api/v1/reports?${buildQuery(bizId)}`, { credentials: 'include' }),
         fetch(`/api/v1/reports/monthly?${buildMonthlyQuery(bizId)}`, { credentials: 'include' }),
       ])
       const [data, mData] = await Promise.all([res.json(), mRes.json()])
+      if (seq !== reportSeqRef.current) return
       if (res.ok) setReport(data)
       if (mRes.ok) setMonthlyReport(mData)
     },
@@ -169,17 +186,24 @@ export default function ReportsDashboardPage() {
   )
 
   useEffect(() => {
+    let active = true
     fetch('/api/v1/businesses', { credentials: 'include' })
       .then((r) => r.json())
       .then((data) => {
+        if (!active) return
         const list: BusinessItem[] = Array.isArray(data.businesses) ? data.businesses : []
         setBusinesses(list)
         if (list.length > 0) {
-          setSelectedBusinessId(list[0].id)
+          setSelectedBusinessId((prev) => prev || list[0].id)
           loadFilters(list[0].id)
         }
       })
-      .finally(() => setLoading(false))
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
   }, [loadFilters])
 
   useEffect(() => {
@@ -216,6 +240,7 @@ export default function ReportsDashboardPage() {
                 loadFilters(e.target.value)
               }}
               className="field max-w-xs"
+              data-testid="reports-business-select"
             >
               {businesses.map((b) => (
                 <option key={b.id} value={b.id}>
@@ -375,17 +400,52 @@ export default function ReportsDashboardPage() {
 
               <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
                 <div className="flex items-center justify-between text-xs text-slate-500">
-                  <span>کارمزد ۱٪ و تسویه</span>
+                  <span>کارمزد خالص کسری پلتفرم</span>
                   <BarChart3 className="h-4 w-4 text-amber-600" aria-hidden />
                 </div>
-                <p className="mt-2 text-lg font-bold text-amber-700 tabular-nums">
+                <p
+                  className="mt-2 text-lg font-bold text-amber-700 tabular-nums"
+                  data-testid="monthly-net-fee-value"
+                >
                   {formatToman(monthlyReport.totals.platformFee1PctToman)}
                 </p>
                 <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                  تسویه درخواستی: {formatToman(monthlyReport.totals.payoutRequestedToman)}
+                  پایه ۱٪: {formatToman(monthlyReport.totals.basePlatformFeeToman)} · تخفیف:{' '}
+                  <span className="font-semibold text-emerald-700">
+                    {formatToman(monthlyReport.totals.platformFeeDiscountToman)}
+                  </span>
                 </p>
               </div>
             </div>
+
+            {monthlyReport.feePolicy && monthlyReport.feePolicy.effectiveFeeBps < 100 && (
+              <div
+                className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs text-emerald-950"
+                data-testid="reports-fee-waiver-banner"
+              >
+                <div className="flex items-center gap-2 font-semibold">
+                  <Percent className="h-4 w-4 text-emerald-700" aria-hidden />
+                  <span>
+                    طرح ویژهٔ کارمزد فعال: نرخ فعلی{' '}
+                    {monthlyReport.feePolicy.effectiveFeeBps === 0
+                      ? '۰٪ (رایگان)'
+                      : `${toPersianDigits(String(Number((monthlyReport.feePolicy.effectiveFeeBps / 100).toFixed(2))))}٪`}
+                    {monthlyReport.feePolicy.platformFeeNote
+                      ? ` — ${monthlyReport.feePolicy.platformFeeNote}`
+                      : ''}
+                  </span>
+                </div>
+                <span className="text-[11px] text-emerald-800 tabular-nums">
+                  {monthlyReport.feePolicy.platformFeeExpiresAt
+                    ? `معتبر تا ${toPersianDigits(
+                        formatJalali(
+                          toJalaliDisplay(new Date(monthlyReport.feePolicy.platformFeeExpiresAt)),
+                        ),
+                      )}`
+                    : 'بدون محدودیت زمانی'}
+                </span>
+              </div>
+            )}
 
             {/* Clean proportional monthly revenue bar strip */}
             <div className="mt-5 grid grid-cols-3 gap-3 sm:grid-cols-6">
@@ -422,7 +482,9 @@ export default function ReportsDashboardPage() {
                   <th className="px-4 py-3 text-right font-medium">لغو و رد (نرخ)</th>
                   <th className="px-4 py-3 text-right font-medium">درآمد خالص</th>
                   <th className="px-4 py-3 text-right font-medium">آنلاین / نقدی</th>
-                  <th className="px-4 py-3 text-right font-medium">کارمزد ۱٪</th>
+                  <th className="px-4 py-3 text-right font-medium">کارمزد پایه ۱٪</th>
+                  <th className="px-4 py-3 text-right font-medium">تخفیف کارمزد</th>
+                  <th className="px-4 py-3 text-right font-medium">کارمزد خالص کسری</th>
                 </tr>
               </thead>
               <tbody data-testid="monthly-report-table-body">
@@ -457,6 +519,12 @@ export default function ReportsDashboardPage() {
                         <td className="px-4 py-3.5 text-[11px] text-slate-600 tabular-nums">
                           {formatToman(m.onlineRevenueToman)} / {formatToman(m.cashRevenueToman)}
                         </td>
+                        <td className="px-4 py-3.5 text-xs text-slate-700 tabular-nums">
+                          {formatToman(m.basePlatformFeeToman)}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs font-semibold text-primary tabular-nums">
+                          {formatToman(m.platformFeeDiscountToman)}
+                        </td>
                         <td className="px-4 py-3.5 text-xs font-semibold text-amber-700 tabular-nums">
                           {formatToman(m.platformFee1PctToman)}
                         </td>
@@ -471,7 +539,7 @@ export default function ReportsDashboardPage() {
 
       {report && (
         <>
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
             <div className="surface p-5">
               <p className="text-xs text-slate-500">نوبت‌های فعال</p>
               <p className="mt-2 text-2xl font-bold tabular-nums">
@@ -485,13 +553,19 @@ export default function ReportsDashboardPage() {
               </p>
             </div>
             <div className="surface p-5">
-              <p className="text-xs text-slate-500">تخفیف اعطاشده</p>
+              <p className="text-xs text-slate-500">کارمزد پایه ۱٪</p>
               <p className="mt-2 text-lg font-bold text-slate-800 tabular-nums">
-                {formatToman(report.summary.discountToman)}
+                {formatToman(report.summary.basePlatformFeeToman ?? report.summary.platformFee1PctToman)}
               </p>
             </div>
             <div className="surface p-5">
-              <p className="text-xs text-slate-500">کارمزد ۱٪ پلتفرم</p>
+              <p className="text-xs text-slate-500">تخفیف کارمزد پلتفرم</p>
+              <p className="mt-2 text-lg font-bold text-primary tabular-nums">
+                {formatToman(report.summary.platformFeeDiscountToman ?? 0)}
+              </p>
+            </div>
+            <div className="surface p-5">
+              <p className="text-xs text-slate-500">کارمزد خالص کسری</p>
               <p className="mt-2 text-lg font-bold text-amber-700 tabular-nums">
                 {formatToman(report.summary.platformFee1PctToman)}
               </p>

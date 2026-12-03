@@ -201,6 +201,9 @@ export async function listBusinessesForUser(
     requiresApprovalDefault: r.requiresApprovalDefault,
     allowCashPayment: r.allowCashPayment,
     allowOnlinePayment: r.allowOnlinePayment,
+    platformFeeRateBps: r.platformFeeRateBps,
+    platformFeeExpiresAt: r.platformFeeExpiresAt,
+    platformFeeNote: r.platformFeeNote,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
     myRole: (r.members[0]?.role as BusinessMemberRoleValue) || 'OWNER',
@@ -238,6 +241,9 @@ export async function getBusinessBySlug(slug: string): Promise<BusinessRecord | 
     requiresApprovalDefault: row.requiresApprovalDefault,
     allowCashPayment: row.allowCashPayment,
     allowOnlinePayment: row.allowOnlinePayment,
+    platformFeeRateBps: row.platformFeeRateBps,
+    platformFeeExpiresAt: row.platformFeeExpiresAt,
+    platformFeeNote: row.platformFeeNote,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
@@ -266,6 +272,9 @@ export async function getBusinessById(id: string): Promise<BusinessRecord | null
     requiresApprovalDefault: row.requiresApprovalDefault,
     allowCashPayment: row.allowCashPayment,
     allowOnlinePayment: row.allowOnlinePayment,
+    platformFeeRateBps: row.platformFeeRateBps,
+    platformFeeExpiresAt: row.platformFeeExpiresAt,
+    platformFeeNote: row.platformFeeNote,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
@@ -331,6 +340,9 @@ export async function createBusinessWithDefaults(
       requiresApprovalDefault: input.requiresApprovalDefault ?? false,
       allowCashPayment: input.allowCashPayment ?? true,
       allowOnlinePayment: input.allowOnlinePayment ?? true,
+      platformFeeRateBps: 100,
+      platformFeeExpiresAt: null,
+      platformFeeNote: null,
       createdAt: now,
       updatedAt: now,
     }
@@ -510,6 +522,9 @@ export async function createBusinessWithDefaults(
       requiresApprovalDefault: created.requiresApprovalDefault,
       allowCashPayment: created.allowCashPayment,
       allowOnlinePayment: created.allowOnlinePayment,
+      platformFeeRateBps: created.platformFeeRateBps,
+      platformFeeExpiresAt: created.platformFeeExpiresAt,
+      platformFeeNote: created.platformFeeNote,
       createdAt: created.createdAt,
       updatedAt: created.updatedAt,
     },
@@ -609,6 +624,9 @@ export async function updateBusinessForAdmin(
       requiresApprovalDefault: row.requiresApprovalDefault,
       allowCashPayment: row.allowCashPayment,
       allowOnlinePayment: row.allowOnlinePayment,
+      platformFeeRateBps: row.platformFeeRateBps,
+      platformFeeExpiresAt: row.platformFeeExpiresAt,
+      platformFeeNote: row.platformFeeNote,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     },
@@ -1287,6 +1305,9 @@ export async function listAllBusinessesForSuperAdmin(): Promise<
     requiresApprovalDefault: r.requiresApprovalDefault,
     allowCashPayment: r.allowCashPayment,
     allowOnlinePayment: r.allowOnlinePayment,
+    platformFeeRateBps: r.platformFeeRateBps,
+    platformFeeExpiresAt: r.platformFeeExpiresAt,
+    platformFeeNote: r.platformFeeNote,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
     categoryNameFa: getCategoryById(r.categoryId)?.nameFa || 'سایر',
@@ -1298,7 +1319,13 @@ export async function listAllBusinessesForSuperAdmin(): Promise<
 
 export async function moderateBusinessBySuperAdmin(
   businessId: string,
-  patch: Partial<{ isPublic: boolean; status: BusinessStatusValue }>,
+  patch: Partial<{
+    isPublic: boolean
+    status: BusinessStatusValue
+    platformFeeRateBps: number
+    platformFeeExpiresAt: Date | null
+    platformFeeNote: string | null
+  }>,
 ): Promise<BusinessRecord | null> {
   if (!(await isDatabaseReady())) {
     const state = getTenantMemState()
@@ -1333,7 +1360,62 @@ export async function moderateBusinessBySuperAdmin(
     requiresApprovalDefault: row.requiresApprovalDefault,
     allowCashPayment: row.allowCashPayment,
     allowOnlinePayment: row.allowOnlinePayment,
+    platformFeeRateBps: row.platformFeeRateBps,
+    platformFeeExpiresAt: row.platformFeeExpiresAt,
+    platformFeeNote: row.platformFeeNote,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
 }
+
+export async function bulkUpdateEarlyBusinessFeePolicy(params: {
+  limit: number
+  platformFeeRateBps: number
+  platformFeeExpiresAt: Date | null
+  platformFeeNote?: string | null
+}): Promise<{ updatedCount: number; businessIds: string[] }> {
+  const maxCount = Math.min(Math.max(Math.round(params.limit), 1), 500)
+  const cleanBps = Math.min(Math.max(Math.round(params.platformFeeRateBps), 0), 1000)
+  const noteVal = params.platformFeeNote?.trim() || null
+
+  if (!(await isDatabaseReady())) {
+    const state = getTenantMemState()
+    const earliest = Array.from(state.businesses.values())
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .slice(0, maxCount)
+    const now = new Date()
+    for (const biz of earliest) {
+      state.businesses.set(biz.id, {
+        ...biz,
+        platformFeeRateBps: cleanBps,
+        platformFeeExpiresAt: params.platformFeeExpiresAt,
+        platformFeeNote: noteVal,
+        updatedAt: now,
+      })
+    }
+    return {
+      updatedCount: earliest.length,
+      businessIds: earliest.map((b) => b.id),
+    }
+  }
+
+  const earliest = await prisma.business.findMany({
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    take: maxCount,
+    select: { id: true },
+  })
+  const ids = earliest.map((b) => b.id)
+  if (ids.length === 0) return { updatedCount: 0, businessIds: [] }
+
+  await prisma.business.updateMany({
+    where: { id: { in: ids } },
+    data: {
+      platformFeeRateBps: cleanBps,
+      platformFeeExpiresAt: params.platformFeeExpiresAt,
+      platformFeeNote: noteVal,
+    },
+  })
+
+  return { updatedCount: ids.length, businessIds: ids }
+}
+

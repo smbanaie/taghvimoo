@@ -30,6 +30,9 @@ export interface BusinessRecord {
   requiresApprovalDefault: boolean
   allowCashPayment: boolean
   allowOnlinePayment: boolean
+  platformFeeRateBps: number
+  platformFeeExpiresAt: Date | null
+  platformFeeNote: string | null
   createdAt: Date
   updatedAt: Date
 }

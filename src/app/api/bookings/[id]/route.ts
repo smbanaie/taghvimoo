@@ -19,6 +19,7 @@ import {
 import { requireBusinessRole } from '@/lib/tenants/repository'
 import { refundMembershipCredit } from '@/lib/finance/repository'
 import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { normalizeIranianPhone } from '@/lib/phone'
 
 const patchBookingSchema = z.object({
   action: z.enum(['approve', 'reject', 'cancel', 'reschedule']).optional(),
@@ -52,6 +53,18 @@ async function canManageBooking(params: {
     return Boolean(member)
   }
   return false
+}
+
+function isBookingCustomerOwner(params: {
+  bookingCustomerId: string | null | undefined
+  bookingAttendeePhone: string
+  sessionUserId: string
+  sessionPhone: string
+}): boolean {
+  if (params.bookingCustomerId && params.bookingCustomerId === params.sessionUserId) {
+    return true
+  }
+  return normalizeIranianPhone(params.bookingAttendeePhone) === normalizeIranianPhone(params.sessionPhone)
 }
 
 export async function PATCH(
@@ -318,14 +331,24 @@ export async function PATCH(
         where: { id: params.id },
         include: { eventType: { select: { title: true, titleFa: true } } },
       })
-      if (
-        !existing ||
-        !(await canManageBooking({
-          bookingHostId: existing.userId,
-          bookingBusinessId: existing.businessId,
+      const isManager = existing
+        ? await canManageBooking({
+            bookingHostId: existing.userId,
+            bookingBusinessId: existing.businessId,
+            sessionUserId: session.id,
+          })
+        : false
+      const isCustomerCancel =
+        existing &&
+        targetStatus === 'cancelled' &&
+        isBookingCustomerOwner({
+          bookingCustomerId: existing.customerId,
+          bookingAttendeePhone: existing.attendeePhone,
           sessionUserId: session.id,
-        }))
-      ) {
+          sessionPhone: session.phoneNumber,
+        })
+
+      if (!existing || (!isManager && !isCustomerCancel)) {
         return NextResponse.json({ error: 'نوبت یافت نشد.' }, { status: 404 })
       }
 
@@ -384,12 +407,15 @@ export async function PATCH(
         await recordBusinessAuditLog({
           businessId: existing.businessId,
           actorUserId: session.id,
-          actorName: session.name ?? null,
+          actorName: session.name ?? existing.attendeeName,
           actorPhone: session.phoneNumber,
+          actorRole: isManager ? undefined : 'CUSTOMER',
           action: auditAction,
           entityType: 'BOOKING',
           entityId: params.id,
-          summaryFa: `${label} نوبت «${existing.attendeeName}» برای «${eventTitle}» (${jDate})`,
+          summaryFa: isManager
+            ? `${label} نوبت «${existing.attendeeName}» برای «${eventTitle}» (${jDate})`
+            : `لغو نوبت توسط مشتری «${existing.attendeeName}» برای «${eventTitle}» (${jDate})`,
           metadata: { status: targetStatus, rejectionReason: rejectionReason ?? null },
           ipAddress: extractRequestIp(req),
         })
@@ -403,14 +429,24 @@ export async function PATCH(
     }
 
     const memExisting = getBookingByIdAnyHost(params.id)
-    if (
-      !memExisting ||
-      !(await canManageBooking({
-        bookingHostId: memExisting.hostId,
-        bookingBusinessId: memExisting.businessId ?? null,
+    const isMemManager = memExisting
+      ? await canManageBooking({
+          bookingHostId: memExisting.hostId,
+          bookingBusinessId: memExisting.businessId ?? null,
+          sessionUserId: session.id,
+        })
+      : false
+    const isMemCustomerCancel =
+      memExisting &&
+      targetStatus === 'cancelled' &&
+      isBookingCustomerOwner({
+        bookingCustomerId: memExisting.customerId,
+        bookingAttendeePhone: memExisting.attendeePhone,
         sessionUserId: session.id,
-      }))
-    ) {
+        sessionPhone: session.phoneNumber,
+      })
+
+    if (!memExisting || (!isMemManager && !isMemCustomerCancel)) {
       return NextResponse.json({ error: 'نوبت یافت نشد.' }, { status: 404 })
     }
 
@@ -477,12 +513,15 @@ export async function PATCH(
       await recordBusinessAuditLog({
         businessId: memExisting.businessId,
         actorUserId: session.id,
-        actorName: session.name ?? null,
+        actorName: session.name ?? memExisting.attendeeName,
         actorPhone: session.phoneNumber,
+        actorRole: isMemManager ? undefined : 'CUSTOMER',
         action: auditAction,
         entityType: 'BOOKING',
         entityId: params.id,
-        summaryFa: `${label} نوبت «${memExisting.attendeeName}» برای «${memExisting.eventTitle}» (${memExisting.jalaliDateFa})`,
+        summaryFa: isMemManager
+          ? `${label} نوبت «${memExisting.attendeeName}» برای «${memExisting.eventTitle}» (${memExisting.jalaliDateFa})`
+          : `لغو نوبت توسط مشتری «${memExisting.attendeeName}» برای «${memExisting.eventTitle}» (${memExisting.jalaliDateFa})`,
         metadata: { status: targetStatus, rejectionReason: rejectionReason ?? null },
         ipAddress: extractRequestIp(req),
       })
