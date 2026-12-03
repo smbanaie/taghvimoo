@@ -16,6 +16,7 @@ import {
   listAllBookingsInMemory,
   listBookingsForHostOrBusinesses,
   listRescheduleRequestsForBookingInMemory,
+  withBookingSlotLock,
   type BookingRecord,
   type IntakeAnswerItem,
 } from '@/lib/bookings/store'
@@ -58,6 +59,9 @@ const createBookingSchema = z.object({
   couponCode: z.string().trim().max(32).optional(),
   customerMembershipId: z.string().trim().optional(),
   gateway: z.enum(['ZARINPAL', 'IDPAY']).optional(),
+  sourceChannel: z
+    .enum(['WEB', 'MOBILE_ANDROID', 'MOBILE_IOS', 'TELEGRAM', 'INSTAGRAM'])
+    .optional(),
 })
 
 function timeLabel(date: Date): string {
@@ -104,6 +108,7 @@ function serializeBooking(
     platformFeeDiscountToman: booking.platformFeeDiscountToman ?? 0,
     platformFeeToman: booking.platformFeeToman ?? 0,
     customerMembershipId: booking.customerMembershipId ?? null,
+    sourceChannel: booking.sourceChannel ?? 'WEB',
     rejectionReason: booking.rejectionReason ?? null,
     intakeAnswers: booking.intakeAnswers ?? [],
     rescheduleRequests,
@@ -282,7 +287,9 @@ export async function POST(req: NextRequest) {
       couponCode,
       customerMembershipId,
       gateway,
+      sourceChannel,
     } = parsed.data
+    const finalSourceChannel = sourceChannel ?? 'WEB'
 
     const start = new Date(startTime)
     if (isNaN(start.getTime())) {
@@ -347,306 +354,397 @@ export async function POST(req: NextRequest) {
     const bufferedEnd = new Date(end.getTime() + eventType.bufferAfterMin * 60000)
     const dbReady = await isDatabaseReady()
 
-    // Multi-staff conflict & auto-assignment resolution
-    let assignedStaffId: string | null = null
-    let assignedStaffName: string | null = null
+    const slotLockKey = `booking:${eventType.id}:${start.toISOString()}`
+    const lockedResult = await withBookingSlotLock(slotLockKey, async () => {
+      // Multi-staff conflict & auto-assignment resolution
+      let assignedStaffId: string | null = null
+      let assignedStaffName: string | null = null
 
-    if (eventType.businessId) {
-      const candidateIds = await resolveCandidateStaffIds({
-        businessId: eventType.businessId,
-        branchId: branchId ?? eventType.branchId,
-        eventTypeId: eventType.id,
-        requestedStaffId: staffMemberId,
-      })
+      if (eventType.businessId) {
+        const candidateIds = await resolveCandidateStaffIds({
+          businessId: eventType.businessId,
+          branchId: branchId ?? eventType.branchId,
+          eventTypeId: eventType.id,
+          requestedStaffId: staffMemberId,
+        })
 
-      if (candidateIds.length > 0) {
-        if (eventType.capacity > 1) {
-          // Group class / gym session capacity check
-          const count = dbReady
-            ? await prisma.booking.count({
-                where: {
-                  eventTypeId: eventType.id,
-                  status: { notIn: ['cancelled', 'rejected'] },
-                  startTime: { lt: bufferedEnd },
-                  endTime: { gt: bufferedStart },
-                },
-              })
-            : listAllBookingsInMemory().filter(
-                (b) =>
-                  b.eventTypeId === eventType.id &&
-                  isBookingBlockingStatus(b.status) &&
-                  b.startTime < bufferedEnd &&
-                  b.endTime > bufferedStart,
-              ).length
-
-          if (count >= eventType.capacity) {
-            return NextResponse.json(
-              { error: 'ظرفیت این جلسه تکمیل شده است. لطفاً زمان دیگری انتخاب کنید.' },
-              { status: 409 },
-            )
-          }
-          assignedStaffId = candidateIds[0]
-        } else {
-          // 1-on-1 service: find first free staff member among candidates
-          for (const cid of candidateIds) {
-            const busy = dbReady
-              ? await prisma.booking.findFirst({
+        if (candidateIds.length > 0) {
+          if (eventType.capacity > 1) {
+            const count = dbReady
+              ? await prisma.booking.count({
                   where: {
-                    staffMemberId: cid,
+                    eventTypeId: eventType.id,
                     status: { notIn: ['cancelled', 'rejected'] },
                     startTime: { lt: bufferedEnd },
                     endTime: { gt: bufferedStart },
                   },
-                  select: { id: true },
                 })
-              : hasOverlap(hostId, eventType.id, bufferedStart, bufferedEnd, undefined, cid, 1)
+              : listAllBookingsInMemory().filter(
+                  (b) =>
+                    b.eventTypeId === eventType.id &&
+                    isBookingBlockingStatus(b.status) &&
+                    b.startTime < bufferedEnd &&
+                    b.endTime > bufferedStart,
+                ).length
 
-            if (!busy) {
-              assignedStaffId = cid
-              break
+            if (count >= eventType.capacity) {
+              return {
+                errorResponse: NextResponse.json(
+                  { error: 'ظرفیت این جلسه تکمیل شده است. لطفاً زمان دیگری انتخاب کنید.' },
+                  { status: 409 },
+                ),
+              }
+            }
+            assignedStaffId = candidateIds[0]
+          } else {
+            for (const cid of candidateIds) {
+              const busy = dbReady
+                ? await prisma.booking.findFirst({
+                    where: {
+                      staffMemberId: cid,
+                      status: { notIn: ['cancelled', 'rejected'] },
+                      startTime: { lt: bufferedEnd },
+                      endTime: { gt: bufferedStart },
+                    },
+                    select: { id: true },
+                  })
+                : hasOverlap(hostId, eventType.id, bufferedStart, bufferedEnd, undefined, cid, 1)
+
+              if (!busy) {
+                assignedStaffId = cid
+                break
+              }
+            }
+
+            if (!assignedStaffId) {
+              return {
+                errorResponse: NextResponse.json(
+                  { error: 'متخصص انتخاب‌شده در این ساعت پر است. لطفاً ساعت یا متخصص دیگری را برگزینید.' },
+                  { status: 409 },
+                ),
+              }
             }
           }
 
-          if (!assignedStaffId) {
-            return NextResponse.json(
-              { error: 'متخصص انتخاب‌شده در این ساعت پر است. لطفاً ساعت یا متخصص دیگری را برگزینید.' },
+          const staffList = await listStaffForBusiness(eventType.businessId)
+          assignedStaffName =
+            staffList.find((m) => m.id === assignedStaffId)?.displayName ?? null
+        }
+      } else {
+        if (dbReady) {
+          const conflicting = await prisma.booking.findFirst({
+            where: {
+              eventTypeId: eventType.id,
+              status: { notIn: ['cancelled', 'rejected'] },
+              startTime: { lt: bufferedEnd },
+              endTime: { gt: bufferedStart },
+            },
+          })
+          if (conflicting) {
+            return {
+              errorResponse: NextResponse.json(
+                { error: 'این زمان قبلاً رزرو شده است. لطفاً زمان دیگری انتخاب کنید.' },
+                { status: 409 },
+              ),
+            }
+          }
+        } else if (
+          hasOverlap(
+            hostId,
+            eventType.id,
+            bufferedStart,
+            bufferedEnd,
+            undefined,
+            null,
+            eventType.capacity,
+          )
+        ) {
+          return {
+            errorResponse: NextResponse.json(
+              { error: 'این زمان قبلاً رزرو شده است. لطفاً زمان دیگری انتخاب کنید.' },
               { status: 409 },
-            )
+            ),
           }
         }
-
-        const staffList = await listStaffForBusiness(eventType.businessId)
-        assignedStaffName =
-          staffList.find((m) => m.id === assignedStaffId)?.displayName ?? null
       }
-    } else {
-      // Single-host P0 path
-      if (dbReady) {
-        const conflicting = await prisma.booking.findFirst({
-          where: {
-            eventTypeId: eventType.id,
-            status: { notIn: ['cancelled', 'rejected'] },
-            startTime: { lt: bufferedEnd },
-            endTime: { gt: bufferedStart },
-          },
-        })
-        if (conflicting) {
-          return NextResponse.json(
-            { error: 'این زمان قبلاً رزرو شده است. لطفاً زمان دیگری انتخاب کنید.' },
-            { status: 409 },
-          )
+
+      // Resolve P2 monetization, coupon discount, per-business platform fee policy, or gym membership credit
+      const feeBiz = eventType.businessId ? await getBusinessById(eventType.businessId) : null
+      const feePolicy: PlatformFeePolicyInput | null = feeBiz
+        ? {
+            platformFeeRateBps: feeBiz.platformFeeRateBps,
+            platformFeeExpiresAt: feeBiz.platformFeeExpiresAt,
+          }
+        : null
+
+      let finalPaymentMethod: 'ONLINE' | 'CASH' | 'MEMBERSHIP' | 'FREE' = 'FREE'
+      let finalPaymentStatus: 'UNPAID' | 'PAID' | 'REFUNDED' | 'SETTLED_CASH' = 'PAID'
+      let grossAmountToman = eventType.priceToman ?? 0
+      let discountAmountToman = 0
+      let netAmountToman = grossAmountToman
+      let basePlatformFeeToman = 0
+      let platformFeeDiscountToman = 0
+      let platformFeeToman = 0
+      let appliedCouponId: string | null = null
+      let appliedMembershipId: string | null = null
+
+      if (requestedPaymentMethod === 'MEMBERSHIP') {
+        if (!eventType.businessId || !customerMembershipId) {
+          return {
+            errorResponse: NextResponse.json(
+              { error: 'برای رزرو با اشتراک، انتخاب بستهٔ عضویت الزامی است.' },
+              { status: 400 },
+            ),
+          }
         }
-      } else if (
-        hasOverlap(
-          hostId,
-          eventType.id,
-          bufferedStart,
-          bufferedEnd,
-          undefined,
-          null,
-          eventType.capacity,
-        )
-      ) {
-        return NextResponse.json(
-          { error: 'این زمان قبلاً رزرو شده است. لطفاً زمان دیگری انتخاب کنید.' },
-          { status: 409 },
-        )
-      }
-    }
-
-    // Resolve P2 monetization, coupon discount, per-business platform fee policy, or gym membership credit
-    const feeBiz = eventType.businessId ? await getBusinessById(eventType.businessId) : null
-    const feePolicy: PlatformFeePolicyInput | null = feeBiz
-      ? {
-          platformFeeRateBps: feeBiz.platformFeeRateBps,
-          platformFeeExpiresAt: feeBiz.platformFeeExpiresAt,
-        }
-      : null
-
-    let finalPaymentMethod: 'ONLINE' | 'CASH' | 'MEMBERSHIP' | 'FREE' = 'FREE'
-    let finalPaymentStatus: 'UNPAID' | 'PAID' | 'REFUNDED' | 'SETTLED_CASH' = 'PAID'
-    let grossAmountToman = eventType.priceToman ?? 0
-    let discountAmountToman = 0
-    let netAmountToman = grossAmountToman
-    let basePlatformFeeToman = 0
-    let platformFeeDiscountToman = 0
-    let platformFeeToman = 0
-    let appliedCouponId: string | null = null
-    let appliedMembershipId: string | null = null
-
-    if (requestedPaymentMethod === 'MEMBERSHIP') {
-      if (!eventType.businessId || !customerMembershipId) {
-        return NextResponse.json(
-          { error: 'برای رزرو با اشتراک، انتخاب بستهٔ عضویت الزامی است.' },
-          { status: 400 },
-        )
-      }
-      const creditRes = await consumeMembershipCredit({
-        customerMembershipId,
-        businessId: eventType.businessId,
-        customerId: session?.id ?? null,
-        customerPhone: attendeePhone,
-      })
-      if (!creditRes.ok) {
-        return NextResponse.json(
-          { error: creditRes.error || 'امکان استفاده از اشتراک وجود ندارد.' },
-          { status: 400 },
-        )
-      }
-      finalPaymentMethod = 'MEMBERSHIP'
-      finalPaymentStatus = 'PAID'
-      grossAmountToman = 0
-      discountAmountToman = 0
-      netAmountToman = 0
-      basePlatformFeeToman = 0
-      platformFeeDiscountToman = 0
-      platformFeeToman = 0
-      appliedMembershipId = customerMembershipId
-    } else {
-      if (couponCode && couponCode.trim()) {
-        if (!eventType.businessId) {
-          return NextResponse.json(
-            { error: 'کد تخفیف فقط برای صفحات کسب‌وکار فعال است.' },
-            { status: 400 },
-          )
-        }
-        const couponCheck = await validateCouponCode({
+        const creditRes = await consumeMembershipCredit({
+          customerMembershipId,
           businessId: eventType.businessId,
-          code: couponCode,
-          grossAmountToman,
           customerId: session?.id ?? null,
           customerPhone: attendeePhone,
         })
-        if (!couponCheck.valid) {
-          return NextResponse.json(
-            { error: couponCheck.error || 'کد تخفیف معتبر نیست.' },
-            { status: 400 },
-          )
+        if (!creditRes.ok) {
+          return {
+            errorResponse: NextResponse.json(
+              { error: creditRes.error || 'امکان استفاده از اشتراک وجود ندارد.' },
+              { status: 400 },
+            ),
+          }
         }
-        discountAmountToman = couponCheck.breakdown.discountAmountToman
-        netAmountToman = couponCheck.breakdown.netAmountToman
-        basePlatformFeeToman = couponCheck.breakdown.basePlatformFeeToman
-        platformFeeDiscountToman = couponCheck.breakdown.platformFeeDiscountToman
-        platformFeeToman = couponCheck.breakdown.platformFeeToman
-        appliedCouponId = couponCheck.coupon?.id ?? null
-      } else {
-        const breakdown = calculatePricingBreakdown({ grossAmountToman, feePolicy })
-        netAmountToman = breakdown.netAmountToman
-        basePlatformFeeToman = breakdown.basePlatformFeeToman
-        platformFeeDiscountToman = breakdown.platformFeeDiscountToman
-        platformFeeToman = breakdown.platformFeeToman
-      }
-
-      if (netAmountToman <= 0) {
-        finalPaymentMethod = 'FREE'
+        finalPaymentMethod = 'MEMBERSHIP'
         finalPaymentStatus = 'PAID'
+        grossAmountToman = 0
+        discountAmountToman = 0
+        netAmountToman = 0
         basePlatformFeeToman = 0
         platformFeeDiscountToman = 0
         platformFeeToman = 0
+        appliedMembershipId = customerMembershipId
       } else {
-        const chosen =
-          requestedPaymentMethod && requestedPaymentMethod !== 'FREE'
-            ? requestedPaymentMethod
-            : eventType.allowOnline
-              ? 'ONLINE'
-              : 'CASH'
-        if (chosen === 'CASH' && !eventType.allowCash) {
-          return NextResponse.json(
-            { error: 'پرداخت نقدی برای این خدمت فعال نیست.' },
-            { status: 400 },
-          )
-        }
-        if (chosen === 'ONLINE' && !eventType.allowOnline) {
-          return NextResponse.json(
-            { error: 'پرداخت آنلاین برای این خدمت فعال نیست.' },
-            { status: 400 },
-          )
-        }
-        finalPaymentMethod = chosen
-        finalPaymentStatus = 'UNPAID'
-      }
-    }
-
-    const id = crypto.randomUUID()
-    const jalaliDate = formatJalali(toJalaliDisplay(start))
-    const titleFa = eventType.titleFa || eventType.title
-    const initialStatus = eventType.requiresApproval ? 'PENDING_APPROVAL' : 'confirmed'
-
-    const booking: BookingRecord = {
-      id,
-      hostId,
-      businessId: eventType.businessId ?? null,
-      branchId: branchId ?? eventType.branchId ?? null,
-      staffMemberId: assignedStaffId,
-      staffName: assignedStaffName,
-      customerId: session?.id ?? null,
-      eventTypeId: eventType.id,
-      eventTitle: titleFa,
-      attendeeName,
-      attendeePhone,
-      attendeeEmail: attendeeEmail || undefined,
-      startTime: start,
-      endTime: end,
-      status: initialStatus,
-      paymentMethod: finalPaymentMethod,
-      paymentStatus: finalPaymentStatus,
-      grossAmountToman,
-      discountAmountToman,
-      netAmountToman,
-      basePlatformFeeToman,
-      platformFeeDiscountToman,
-      platformFeeToman,
-      couponId: appliedCouponId,
-      customerMembershipId: appliedMembershipId,
-      intakeAnswers: validatedIntakeAnswers,
-      jalaliDateFa: jalaliDate,
-      createdAt: new Date(),
-    }
-
-    if (dbReady) {
-      await prisma.$transaction(async (tx) => {
-        await tx.booking.create({
-          data: {
-            id,
-            eventTypeId: eventType.id,
-            userId: hostId,
-            businessId: eventType.businessId ?? null,
-            branchId: branchId ?? eventType.branchId ?? null,
-            staffMemberId: assignedStaffId,
-            customerId: session?.id ?? null,
-            attendeeName,
-            attendeePhone,
-            attendeeEmail: attendeeEmail || null,
-            startTime: start,
-            endTime: end,
-            status: initialStatus,
-            paymentMethod: finalPaymentMethod,
-            paymentStatus: finalPaymentStatus,
+        if (couponCode && couponCode.trim()) {
+          if (!eventType.businessId) {
+            return {
+              errorResponse: NextResponse.json(
+                { error: 'کد تخفیف فقط برای صفحات کسب‌وکار فعال است.' },
+                { status: 400 },
+              ),
+            }
+          }
+          const couponCheck = await validateCouponCode({
+            businessId: eventType.businessId,
+            code: couponCode,
             grossAmountToman,
-            discountAmountToman,
-            netAmountToman,
-            basePlatformFeeToman,
-            platformFeeDiscountToman,
-            platformFeeToman,
-            couponId: appliedCouponId,
-            customerMembershipId: appliedMembershipId,
-            jalaliDateFa: jalaliDate,
-          },
+            customerId: session?.id ?? null,
+            customerPhone: attendeePhone,
+          })
+          if (!couponCheck.valid) {
+            return {
+              errorResponse: NextResponse.json(
+                { error: couponCheck.error || 'کد تخفیف معتبر نیست.' },
+                { status: 400 },
+              ),
+            }
+          }
+          discountAmountToman = couponCheck.breakdown.discountAmountToman
+          netAmountToman = couponCheck.breakdown.netAmountToman
+          basePlatformFeeToman = couponCheck.breakdown.basePlatformFeeToman
+          platformFeeDiscountToman = couponCheck.breakdown.platformFeeDiscountToman
+          platformFeeToman = couponCheck.breakdown.platformFeeToman
+          appliedCouponId = couponCheck.coupon?.id ?? null
+        } else {
+          const breakdown = calculatePricingBreakdown({ grossAmountToman, feePolicy })
+          netAmountToman = breakdown.netAmountToman
+          basePlatformFeeToman = breakdown.basePlatformFeeToman
+          platformFeeDiscountToman = breakdown.platformFeeDiscountToman
+          platformFeeToman = breakdown.platformFeeToman
+        }
+
+        if (netAmountToman <= 0) {
+          finalPaymentMethod = 'FREE'
+          finalPaymentStatus = 'PAID'
+          basePlatformFeeToman = 0
+          platformFeeDiscountToman = 0
+          platformFeeToman = 0
+        } else {
+          const chosen =
+            requestedPaymentMethod && requestedPaymentMethod !== 'FREE'
+              ? requestedPaymentMethod
+              : eventType.allowOnline
+                ? 'ONLINE'
+                : 'CASH'
+          if (chosen === 'CASH' && !eventType.allowCash) {
+            return {
+              errorResponse: NextResponse.json(
+                { error: 'پرداخت نقدی برای این خدمت فعال نیست.' },
+                { status: 400 },
+              ),
+            }
+          }
+          if (chosen === 'ONLINE' && !eventType.allowOnline) {
+            return {
+              errorResponse: NextResponse.json(
+                { error: 'پرداخت آنلاین برای این خدمت فعال نیست.' },
+                { status: 400 },
+              ),
+            }
+          }
+          finalPaymentMethod = chosen
+          finalPaymentStatus = 'UNPAID'
+        }
+      }
+
+      const id = crypto.randomUUID()
+      const jalaliDate = formatJalali(toJalaliDisplay(start))
+      const titleFa = eventType.titleFa || eventType.title
+      const initialStatus = eventType.requiresApproval ? 'PENDING_APPROVAL' : 'confirmed'
+
+      const booking: BookingRecord = {
+        id,
+        hostId,
+        businessId: eventType.businessId ?? null,
+        branchId: branchId ?? eventType.branchId ?? null,
+        staffMemberId: assignedStaffId,
+        staffName: assignedStaffName,
+        customerId: session?.id ?? null,
+        eventTypeId: eventType.id,
+        eventTitle: titleFa,
+        attendeeName,
+        attendeePhone,
+        attendeeEmail: attendeeEmail || undefined,
+        startTime: start,
+        endTime: end,
+        status: initialStatus,
+        paymentMethod: finalPaymentMethod,
+        paymentStatus: finalPaymentStatus,
+        grossAmountToman,
+        discountAmountToman,
+        netAmountToman,
+        basePlatformFeeToman,
+        platformFeeDiscountToman,
+        platformFeeToman,
+        couponId: appliedCouponId,
+        customerMembershipId: appliedMembershipId,
+        sourceChannel: finalSourceChannel,
+        intakeAnswers: validatedIntakeAnswers,
+        jalaliDateFa: jalaliDate,
+        createdAt: new Date(),
+      }
+
+      if (dbReady) {
+        const conflictInTx = await prisma.$transaction(async (tx) => {
+          if (assignedStaffId && eventType.capacity <= 1) {
+            const clash = await tx.booking.findFirst({
+              where: {
+                staffMemberId: assignedStaffId,
+                status: { notIn: ['cancelled', 'rejected'] },
+                startTime: { lt: bufferedEnd },
+                endTime: { gt: bufferedStart },
+              },
+              select: { id: true },
+            })
+            if (clash) return true
+          } else if (eventType.capacity > 1) {
+            const count = await tx.booking.count({
+              where: {
+                eventTypeId: eventType.id,
+                status: { notIn: ['cancelled', 'rejected'] },
+                startTime: { lt: bufferedEnd },
+                endTime: { gt: bufferedStart },
+              },
+            })
+            if (count >= eventType.capacity) return true
+          } else {
+            const clash = await tx.booking.findFirst({
+              where: {
+                eventTypeId: eventType.id,
+                status: { notIn: ['cancelled', 'rejected'] },
+                startTime: { lt: bufferedEnd },
+                endTime: { gt: bufferedStart },
+              },
+              select: { id: true },
+            })
+            if (clash) return true
+          }
+
+          await tx.booking.create({
+            data: {
+              id,
+              eventTypeId: eventType.id,
+              userId: hostId,
+              businessId: eventType.businessId ?? null,
+              branchId: branchId ?? eventType.branchId ?? null,
+              staffMemberId: assignedStaffId,
+              customerId: session?.id ?? null,
+              attendeeName,
+              attendeePhone,
+              attendeeEmail: attendeeEmail || null,
+              startTime: start,
+              endTime: end,
+              status: initialStatus,
+              sourceChannel: finalSourceChannel,
+              paymentMethod: finalPaymentMethod,
+              paymentStatus: finalPaymentStatus,
+              grossAmountToman,
+              discountAmountToman,
+              netAmountToman,
+              basePlatformFeeToman,
+              platformFeeDiscountToman,
+              platformFeeToman,
+              couponId: appliedCouponId,
+              customerMembershipId: appliedMembershipId,
+              jalaliDateFa: jalaliDate,
+            },
+          })
+
+          if (validatedIntakeAnswers.length > 0) {
+            await tx.bookingIntakeAnswer.createMany({
+              data: validatedIntakeAnswers.map((ans) => ({
+                bookingId: id,
+                fieldId: ans.fieldId,
+                valueJson: ans.value as unknown as Prisma.InputJsonValue,
+              })),
+            })
+          }
+
+          return false
         })
 
-        if (validatedIntakeAnswers.length > 0) {
-          await tx.bookingIntakeAnswer.createMany({
-            data: validatedIntakeAnswers.map((ans) => ({
-              bookingId: id,
-              fieldId: ans.fieldId,
-              valueJson: ans.value as unknown as Prisma.InputJsonValue,
-            })),
-          })
+        if (conflictInTx) {
+          return {
+            errorResponse: NextResponse.json(
+              { error: 'این زمان قبلاً رزرو شده است. لطفاً زمان دیگری انتخاب کنید.' },
+              { status: 409 },
+            ),
+          }
         }
-      })
+      }
+
+      addBooking(booking)
+
+      return {
+        booking,
+        id,
+        jalaliDate,
+        titleFa,
+        finalPaymentMethod,
+        netAmountToman,
+        appliedCouponId,
+      }
+    })
+
+    if ('errorResponse' in lockedResult && lockedResult.errorResponse) {
+      return lockedResult.errorResponse
     }
 
-    addBooking(booking)
+    const {
+      booking,
+      id,
+      jalaliDate,
+      titleFa,
+      finalPaymentMethod,
+      netAmountToman,
+      appliedCouponId,
+    } = lockedResult
 
     if (appliedCouponId) {
       await markCouponUsed({

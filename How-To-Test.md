@@ -61,28 +61,44 @@ Open a browser and visit:
 
 ---
 
-## 3. Predefined Dev Credentials
+## 3. Predefined Dev & Test Credentials (OTP Bypassed in Test Mode)
+
+On **`/auth`** and **`/login`**, test mode (`NODE_ENV !== 'production'` or `ENABLE_TEST_LOGIN=true`) enables a **scrollable quick-login directory** (`لیست کاربران تست`) plus username/password login without SMS OTP:
+
+| Category | Name | Username | Phone | Password | Panel |
+|----------|------|----------|-------|----------|-------|
+| Super Admin | مدیر ارشد سامانه | `admin` | `۰۹۱۲۰۰۰۰۰۰۰` | `Admin@1405` | `/admin` |
+| Business Owner | آرش رضایی (آرایشگاه فرشته) | `salon` | `۰۹۱۲۱۱۱۲۲۳۳` | `Salon@1405` | `/dashboard` |
+| Staff | کیان مرادی (آرایشگاه فرشته) | `kian` | `۰۹۱۲۱۱۱۲۲۳۴` | `Staff@1405` | `/dashboard/bookings` |
+| Business Owner | دکتر مریم راد (دندانپزشکی راد) | `dental` | `۰۹۱۲۳۳۳۴۴۵۵` | `Dental@1405` | `/dashboard` |
+| Staff | دکتر سهراب شریفی (کلینیک راد) | `sharifi` | `۰۹۱۲۳۳۳۴۴۵۶` | `Staff@1405` | `/dashboard/bookings` |
+| Business Owner | مهندس مجتبی بنائی (سپهرام) | `sepahram` | `۰۹۱۲۷۷۷۸۸۹۹` | `Data@1405` | `/dashboard` |
+| Business Owner | مربی سارا نوری (باشگاه اکسیژن) | `oxygen` | `۰۹۱۳۱۱۱۵۵۰۰` | `Gym@1405` | `/dashboard` |
+| Business Owner | دکتر کاوه پارسا (مشاوره خصوصی) | `private` | `۰۹۱۷۱۰۰۲۰۳۰` | `Exec@1405` | `/dashboard` |
+| Customer | سارا محمدی | `sara` | `۰۹۱۲۳۴۵۶۷۸۸` | `User@1405` | `/account` |
+| Customer | علی حسینی | `ali` | `۰۹۱۲۴۴۴۵۵۶۶` | `User@1405` | `/account` |
+| Customer | نگار کریمی | `negar` | `۰۹۱۲۵۵۵۶۶۷۷` | `User@1405` | `/account` |
 
 | Item | Value | Notes |
 |------|-------|-------|
 | Base URL | `http://localhost:3000` | Dev server |
-| Test OTP (fixed) | `123456` | Works for any phone in dev mode |
-| Test phone (Persian digits) | `۰۹۱۲۳۴۵۶۷۸۹` | Equivalent to `+98 912 345 6789` |
-| Alternative test phone | `۰۹۱۲۳۴۵۶۷۸۸` | Use for a second account |
-| Session cookie | `tt_session` | `httpOnly: false` in dev (readable via `document.cookie`) |
+| Test OTP (fallback) | `123456` | Still works if using the SMS OTP card |
+| Telegram Mini App | `/tg` | Mobile-first Jalali booking UI (`sourceChannel: TELEGRAM`) |
+| Telegram Webhook | `POST /api/v1/bots/telegram/webhook` | `/start`, `/book`, `/link`, inline `approve:<id>` / `reject:<id>` |
+| Instagram Webhook | `GET`/`POST /api/v1/bots/instagram/webhook` | Meta handshake + HMAC + DM `رزرو` (`sourceChannel: INSTAGRAM`) |
 
-### Manual login flow (browser)
+### Manual quick-login flow (no OTP)
+
+1. Open `http://localhost:3000/login` or `http://localhost:3000/auth`.
+2. Filter by **همه / ادمین کل / کسب‌وکارها / کاربران** and scroll the account list.
+3. Click any account row (or type username + password) to sign in immediately without OTP and open `/admin`, `/dashboard`, or `/account`.
+
+### Manual OTP login flow (fallback)
 
 1. Open `http://localhost:3000/auth`.
 2. Enter a test phone number in the **شماره همراه** field, e.g. `۰۹۱۲۳۴۵۶۷۸۹`.
 3. Click **ارسال کد تایید**.
-   - You should see the green message `کد تایید ارسال شد.` and the form switches to the OTP step.
-   - (Console may show `SMS provider not configured` — this is expected and harmless in dev; the OTP is still stored.)
-4. Enter `123456` in the **کد تایید ۶ رقمی** field.
-5. Click **تایید و ورود**.
-   - You should see `ورود با موفقیت انجام شد.` and be redirected to `/dashboard`.
-
-You are now authenticated. The session cookie `tt_session` is set and persists across dashboard pages.
+4. Enter `123456` in the **کد تایید ۶ رقمی** field and click **تایید و ورود**.
 
 ---
 

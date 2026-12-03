@@ -12,6 +12,7 @@ import { PrismaClient } from '@prisma/client'
 import { getTenantMemState } from '../src/lib/tenants/store'
 import { listAllServicesForHostOrBusinessesInMemory } from '../src/lib/event-types/store'
 import { listAvailabilityByBusinessInMemory } from '../src/lib/availability/store'
+import { listSeededTestUsersForStore } from '../src/lib/auth/test-accounts'
 
 const prisma = new PrismaClient()
 
@@ -32,10 +33,22 @@ async function main() {
     }
   }
 
+  const testAccounts = listSeededTestUsersForStore()
+  const testAccountById = new Map(testAccounts.map((acc) => [acc.id, acc]))
+  for (const acc of testAccounts) {
+    if (!userNameBySyntheticId.has(acc.id)) {
+      userNameBySyntheticId.set(acc.id, acc.name)
+    }
+    if (!userPhoneBySyntheticId.has(acc.id)) {
+      userPhoneBySyntheticId.set(acc.id, acc.phoneNumber)
+    }
+  }
+
   const userIdMap = new Map<string, string>()
   const syntheticUserIds = new Set<string>([
     ...Array.from(state.businesses.values()).map((b) => b.ownerId),
     ...Array.from(state.members.values()).map((m) => m.userId),
+    ...testAccounts.map((a) => a.id),
   ])
   let fallbackPhoneCounter = 1
   for (const syntheticId of Array.from(syntheticUserIds)) {
@@ -47,10 +60,11 @@ async function main() {
       userNameBySyntheticId.get(syntheticId) ||
       state.businesses.get(syntheticId)?.name ||
       'کاربر نمونه'
+    const platformRole = testAccountById.get(syntheticId)?.platformRole ?? 'USER'
     const user = await prisma.user.upsert({
       where: { phoneNumber },
-      create: { phoneNumber, name, phoneVerified: true },
-      update: { name },
+      create: { phoneNumber, name, phoneVerified: true, platformRole },
+      update: { name, platformRole },
     })
     userIdMap.set(syntheticId, user.id)
   }

@@ -41,6 +41,7 @@ export interface BookingRecord {
   platformFeeToman?: number
   couponId?: string | null
   customerMembershipId?: string | null
+  sourceChannel?: 'WEB' | 'MOBILE_ANDROID' | 'MOBILE_IOS' | 'TELEGRAM' | 'INSTAGRAM'
   rejectionReason?: string | null
   intakeAnswers?: IntakeAnswerItem[]
   jalaliDateFa: string
@@ -50,6 +51,7 @@ export interface BookingRecord {
 const globalForBookings = globalThis as unknown as {
   __ttBookingStore?: Map<string, BookingRecord>
   __ttRescheduleStore?: Map<string, RescheduleRequestRecord>
+  __ttSlotLocks?: Map<string, Promise<void>>
 }
 
 const store: Map<string, BookingRecord> =
@@ -59,6 +61,33 @@ const store: Map<string, BookingRecord> =
 const rescheduleStore: Map<string, RescheduleRequestRecord> =
   globalForBookings.__ttRescheduleStore ??
   (globalForBookings.__ttRescheduleStore = new Map())
+
+const slotLocks: Map<string, Promise<void>> =
+  globalForBookings.__ttSlotLocks ??
+  (globalForBookings.__ttSlotLocks = new Map())
+
+export async function withBookingSlotLock<T>(
+  lockKey: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const prev = slotLocks.get(lockKey) ?? Promise.resolve()
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const queued = prev.then(() => gate)
+  slotLocks.set(lockKey, queued)
+
+  await prev
+  try {
+    return await fn()
+  } finally {
+    release()
+    if (slotLocks.get(lockKey) === queued) {
+      slotLocks.delete(lockKey)
+    }
+  }
+}
 
 export function isBookingBlockingStatus(status: string): boolean {
   const s = status.toLowerCase()

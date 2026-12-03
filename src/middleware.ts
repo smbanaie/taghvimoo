@@ -7,7 +7,19 @@ const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
 // Public unauthenticated endpoints do not require authenticated CSRF verification.
 function isPublicMutation(pathname: string, method: string): boolean {
-  if (pathname === '/api/auth/send-otp' || pathname === '/api/auth/verify-otp') {
+  if (
+    pathname === '/api/auth/send-otp' ||
+    pathname === '/api/auth/verify-otp' ||
+    pathname === '/api/auth/password-login'
+  ) {
+    return true
+  }
+  // External bot webhook receivers verify their own secret token / HMAC signature
+  if (
+    (pathname === '/api/v1/bots/telegram/webhook' ||
+      pathname === '/api/v1/bots/instagram/webhook') &&
+    method === 'POST'
+  ) {
     return true
   }
   // Public booking creation and payment gateway verification callbacks are open to external callers
@@ -26,6 +38,7 @@ function isPublicMutation(pathname: string, method: string): boolean {
 const SENSITIVE_PATHS = [
   '/api/auth/send-otp',
   '/api/auth/verify-otp',
+  '/api/auth/password-login',
   '/api/v1/auth/refresh',
   '/api/bookings',
 ]

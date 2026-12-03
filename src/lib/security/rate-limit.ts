@@ -1,21 +1,35 @@
 // src/lib/security/rate-limit.ts
-// In-memory rate limiter with per-IP and per-endpoint windows.
-// For production, replace with Redis-backed store.
+// Distributed-ready rate limiter: uses Upstash/Redis REST pipeline when
+// UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN are configured,
+// and falls back transparently to a process-wide in-memory store.
+
 interface RateLimitRecord {
   count: number
   resetAt: number
 }
 
-const stores = new Map<string, RateLimitRecord>()
+const globalForRateLimit = globalThis as unknown as {
+  __ttRateLimitStore?: Map<string, RateLimitRecord>
+}
+
+const stores: Map<string, RateLimitRecord> =
+  globalForRateLimit.__ttRateLimitStore ??
+  (globalForRateLimit.__ttRateLimitStore = new Map())
 
 const WINDOW_MS = 60 * 1000 // 1 minute
-const MAX_REQUESTS = process.env.NODE_ENV === 'development' ? 1000 : 60 // per minute per IP
+const MAX_REQUESTS = process.env.NODE_ENV === 'development' ? 1000 : 60
 
-export function rateLimit(key: string, options?: { windowMs?: number; max?: number }): {
+export interface RateLimitResult {
   allowed: boolean
   remaining: number
   resetAt: number
-} {
+  backend: 'redis' | 'memory'
+}
+
+export function rateLimit(
+  key: string,
+  options?: { windowMs?: number; max?: number },
+): RateLimitResult {
   const windowMs = options?.windowMs ?? WINDOW_MS
   const max = options?.max ?? MAX_REQUESTS
   const now = Date.now()
@@ -24,15 +38,69 @@ export function rateLimit(key: string, options?: { windowMs?: number; max?: numb
 
   if (!record || now > record.resetAt) {
     stores.set(key, { count: 1, resetAt: now + windowMs })
-    return { allowed: true, remaining: max - 1, resetAt: now + windowMs }
+    return { allowed: true, remaining: Math.max(0, max - 1), resetAt: now + windowMs, backend: 'memory' }
   }
 
   if (record.count >= max) {
-    return { allowed: false, remaining: 0, resetAt: record.resetAt }
+    return { allowed: false, remaining: 0, resetAt: record.resetAt, backend: 'memory' }
   }
 
   record.count++
-  return { allowed: true, remaining: max - record.count, resetAt: record.resetAt }
+  return {
+    allowed: true,
+    remaining: Math.max(0, max - record.count),
+    resetAt: record.resetAt,
+    backend: 'memory',
+  }
+}
+
+export async function rateLimitAsync(
+  key: string,
+  options?: { windowMs?: number; max?: number },
+): Promise<RateLimitResult> {
+  const redisUrl = process.env.UPSTASH_REDIS_REST_URL?.trim()
+  const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN?.trim()
+
+  if (!redisUrl || !redisToken) {
+    return rateLimit(key, options)
+  }
+
+  const windowMs = options?.windowMs ?? WINDOW_MS
+  const max = options?.max ?? MAX_REQUESTS
+  const now = Date.now()
+  const redisKey = `tt:rl:${key}`
+
+  try {
+    const res = await fetch(`${redisUrl.replace(/\/+$/, '')}/pipeline`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${redisToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify([
+        ['INCR', redisKey],
+        ['PEXPIRE', redisKey, String(windowMs), 'NX'],
+        ['PTTL', redisKey],
+      ]),
+    })
+
+    if (!res.ok) {
+      return rateLimit(key, options)
+    }
+
+    const data = (await res.json()) as Array<{ result?: number }>
+    const count = Number(data?.[0]?.result ?? 1)
+    const pttl = Math.max(1000, Number(data?.[2]?.result ?? windowMs))
+
+    return {
+      allowed: count <= max,
+      remaining: Math.max(0, max - count),
+      resetAt: now + pttl,
+      backend: 'redis',
+    }
+  } catch {
+    return rateLimit(key, options)
+  }
 }
 
 export function getClientIp(req: Request): string {

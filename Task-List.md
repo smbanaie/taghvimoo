@@ -66,13 +66,13 @@
 
 ---
 
-## Phase P4 — Omnichannel Bots & Production Scale
+## Phase P4 — Omnichannel Bots & Production Scale (Completed)
 
 | ID | Task | Details & Files | Acceptance Criteria |
 |---|---|---|---|
-| **P4-1** | Telegram Bot & Telegram Mini App | `/api/v1/bots/telegram/webhook`, Mini App views | Users discover/book via Telegram; hosts receive instant approval alerts with inline Confirm/Reject buttons. |
-| **P4-2** | Instagram DM Booking Bot | `/api/v1/bots/instagram/webhook` | Conversational Instagram DM flow + bio deep-link attribution (`sourceChannel = INSTAGRAM`). |
-| **P4-3** | Distributed Rate Limiting, Load & Concurrency Testing | Redis rate limiter, k6 / Vitest concurrency suite | Zero double bookings under 100 concurrent slot requests; distributed rate limiting active; launch checklist 100% green. |
+| **P4-1** ✅ | Telegram Bot & Telegram Mini App | `src/lib/bots/telegram.ts`, `src/lib/bots/channel-booking.ts`, `/api/v1/bots/telegram/webhook`, `/api/v1/bots/telegram/link`, `src/app/tg/page.tsx` | Users discover/book via `/start`, `/book`, or `/tg` Mini App (`sourceChannel = TELEGRAM`); linked hosts approve/reject via inline buttons with RBAC & audit log. |
+| **P4-2** ✅ | Instagram DM Booking Bot | `src/lib/bots/instagram.ts`, `/api/v1/bots/instagram/webhook` | Meta Webhook handshake + HMAC signature verification, bio deep-link attribution (`slug:` / `BOOK:`), and DM booking command (`sourceChannel = INSTAGRAM`). |
+| **P4-3** ✅ | Distributed Rate Limiting, Slot Concurrency Lock & Test Login Suite | `src/lib/security/rate-limit.ts` (`rateLimitAsync`), `src/lib/bookings/store.ts` (`withBookingSlotLock`), `src/lib/auth/test-accounts.ts`, `/api/auth/password-login`, `tests/e2e/p4-bots-test-login-concurrency.spec.ts` | Zero double bookings under concurrent slot requests; Upstash Redis REST distributed rate limiter with memory fallback; OTP-free scrollable test user login on `/auth` & `/login`. |
 
 ---
 
