@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { getSessionFromRequest } from '@/lib/auth/session'
 import { getThreadDetail, sendChatMessage } from '@/lib/chat/repository'
 import type { ChatViewerRole } from '@/lib/chat/types'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
 export const dynamic = 'force-dynamic'
 
@@ -58,7 +58,7 @@ export async function POST(
       markRead: false,
     })
     if ('data' in detail) {
-      await recordBusinessAuditLog({
+      await dispatchDomainEvent({
         businessId: detail.data.thread.businessId,
         actorUserId: session.id,
         actorName: session.name ?? null,

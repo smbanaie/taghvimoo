@@ -8,7 +8,7 @@ import {
   deleteAvailabilityForHost,
   updateAvailabilityForHost,
 } from '@/lib/availability/repository'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 import { listBusinessIdsForUser } from '@/lib/tenants/repository'
 
 function unauthorized() {
@@ -94,7 +94,7 @@ export async function PATCH(
       'BRANCH_MANAGER',
     ])
     for (const bizId of bizIds) {
-      await recordBusinessAuditLog({
+      await dispatchDomainEvent({
         businessId: bizId,
         actorUserId: session.id,
         actorName: session.name ?? null,
@@ -103,7 +103,7 @@ export async function PATCH(
         entityType: 'AVAILABILITY',
         entityId: params.id,
         summaryFa: 'ویرایش بازهٔ ساعت کاری',
-        metadata: { updatedFields: Object.keys(patch) },
+        metadata: { businessId: bizId, updatedFields: Object.keys(patch) },
         ipAddress: extractRequestIp(req),
       })
     }
@@ -140,7 +140,7 @@ export async function DELETE(
       'BRANCH_MANAGER',
     ])
     for (const bizId of bizIds) {
-      await recordBusinessAuditLog({
+      await dispatchDomainEvent({
         businessId: bizId,
         actorUserId: session.id,
         actorName: session.name ?? null,
@@ -149,6 +149,7 @@ export async function DELETE(
         entityType: 'AVAILABILITY',
         entityId: params.id,
         summaryFa: 'حذف بازهٔ ساعت کاری',
+        metadata: { businessId: bizId },
         ipAddress: extractRequestIp(req),
       })
     }

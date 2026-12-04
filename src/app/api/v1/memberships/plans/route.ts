@@ -7,7 +7,7 @@ import {
   listMembershipPlansForBusiness,
   updateMembershipPlanForBusiness,
 } from '@/lib/finance/repository'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
 const createPlanSchema = z.object({
   businessId: z.string().trim().min(1),
@@ -68,7 +68,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (result.plan) {
-    await recordBusinessAuditLog({
+    await dispatchDomainEvent({
       businessId: result.plan.businessId,
       actorUserId: session.id,
       actorName: session.name ?? null,
@@ -110,7 +110,7 @@ export async function PATCH(req: NextRequest) {
   }
 
   if (result.plan) {
-    await recordBusinessAuditLog({
+    await dispatchDomainEvent({
       businessId: result.plan.businessId,
       actorUserId: session.id,
       actorName: session.name ?? null,

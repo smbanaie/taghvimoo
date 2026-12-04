@@ -15,7 +15,7 @@ import {
   listIntakeFieldsForService,
   setStaffIdsForService,
 } from '@/lib/tenants/repository'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
 const updateServiceSchema = z.object({
   businessId: z.string().trim().nullable().optional(),
@@ -85,7 +85,7 @@ export async function PATCH(
     const intakeFields = await listIntakeFieldsForService(params.id)
 
     if (updated.businessId) {
-      await recordBusinessAuditLog({
+      await dispatchDomainEvent({
         businessId: updated.businessId,
         actorUserId: session.id,
         actorName: session.name ?? null,
@@ -94,7 +94,7 @@ export async function PATCH(
         entityType: 'SERVICE',
         entityId: updated.id,
         summaryFa: `ویرایش خدمت «${updated.titleFa || updated.title}»`,
-        metadata: { updatedFields: Object.keys(parsed.data) },
+        metadata: { businessId: updated.businessId, serviceId: updated.id, updatedFields: Object.keys(parsed.data) },
         ipAddress: extractRequestIp(req),
       })
     }
@@ -135,7 +135,7 @@ export async function DELETE(
       return NextResponse.json({ error: 'خدمت یافت نشد یا دسترسی غیرمجاز است.' }, { status: 404 })
     }
     if (existingService?.businessId) {
-      await recordBusinessAuditLog({
+      await dispatchDomainEvent({
         businessId: existingService.businessId,
         actorUserId: session.id,
         actorName: session.name ?? null,
@@ -144,6 +144,7 @@ export async function DELETE(
         entityType: 'SERVICE',
         entityId: params.id,
         summaryFa: `حذف خدمت «${existingService.titleFa || existingService.title}»`,
+        metadata: { businessId: existingService.businessId, serviceId: params.id },
         ipAddress: extractRequestIp(req),
       })
     }

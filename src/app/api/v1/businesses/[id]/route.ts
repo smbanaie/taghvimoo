@@ -9,7 +9,7 @@ import {
   requireBusinessRole,
   updateBusinessForAdmin,
 } from '@/lib/tenants/repository'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
 const updateBusinessSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
@@ -71,25 +71,86 @@ export async function PATCH(
       )
     }
 
+    const previousBusiness = await getBusinessById(params.id)
+
     const result = await updateBusinessForAdmin(params.id, session.id, parsed.data)
     if (result.error) {
       return NextResponse.json({ error: result.error }, { status: result.status || 400 })
     }
 
-    await recordBusinessAuditLog({
-      businessId: params.id,
-      actorUserId: session.id,
-      actorName: session.name ?? null,
-      actorPhone: session.phoneNumber,
-      action: 'BUSINESS_UPDATED',
-      entityType: 'BUSINESS',
-      entityId: params.id,
-      summaryFa: `ویرایش تنظیمات کسب‌وکار «${result.business?.name || params.id}»`,
-      metadata: {
-        updatedFields: Object.keys(parsed.data),
-      },
-      ipAddress: extractRequestIp(req),
-    })
+    const updatedBiz = result.business
+    const updatedKeys = Object.keys(parsed.data)
+    const ipAddress = extractRequestIp(req)
+    const bizName = updatedBiz?.name || previousBusiness?.name || params.id
+
+    const hadHeaderImage = Boolean(previousBusiness?.headerImageUrl)
+    const nextHeaderImage = updatedBiz?.headerImageUrl ?? null
+    const headerAdded =
+      Boolean(nextHeaderImage) &&
+      (nextHeaderImage !== (previousBusiness?.headerImageUrl ?? null) ||
+        (parsed.data.headerType === 'CUSTOM' && previousBusiness?.headerType !== 'CUSTOM'))
+    const headerRemoved =
+      hadHeaderImage &&
+      (!nextHeaderImage ||
+        parsed.data.headerImageUrl === null ||
+        (parsed.data.headerType === 'PRESET' && previousBusiness?.headerType === 'CUSTOM'))
+
+    if (headerAdded) {
+      await dispatchDomainEvent({
+        businessId: params.id,
+        actorUserId: session.id,
+        actorName: session.name ?? null,
+        actorPhone: session.phoneNumber,
+        action: 'HEADER_ADDED',
+        entityType: 'MEDIA',
+        entityId: params.id,
+        summaryFa: `افزودن یا بروزرسانی تصویر هدر اختصاصی برای «${bizName}»`,
+        metadata: {
+          businessId: params.id,
+          headerType: updatedBiz?.headerType ?? 'CUSTOM',
+          headerImageUrl: nextHeaderImage,
+        },
+        ipAddress,
+      })
+    } else if (headerRemoved) {
+      await dispatchDomainEvent({
+        businessId: params.id,
+        actorUserId: session.id,
+        actorName: session.name ?? null,
+        actorPhone: session.phoneNumber,
+        action: 'HEADER_REMOVED',
+        entityType: 'MEDIA',
+        entityId: params.id,
+        summaryFa: `حذف تصویر هدر اختصاصی کسب‌وکار «${bizName}»`,
+        metadata: {
+          businessId: params.id,
+          previousHeaderImageUrl: previousBusiness?.headerImageUrl ?? null,
+          headerType: updatedBiz?.headerType ?? 'PRESET',
+        },
+        ipAddress,
+      })
+    }
+
+    const nonHeaderKeys = updatedKeys.filter(
+      (k) => k !== 'headerType' && k !== 'headerImageUrl',
+    )
+    if (nonHeaderKeys.length > 0 || (!headerAdded && !headerRemoved)) {
+      await dispatchDomainEvent({
+        businessId: params.id,
+        actorUserId: session.id,
+        actorName: session.name ?? null,
+        actorPhone: session.phoneNumber,
+        action: 'BUSINESS_UPDATED',
+        entityType: 'BUSINESS',
+        entityId: params.id,
+        summaryFa: `ویرایش تنظیمات کسب‌وکار «${bizName}»`,
+        metadata: {
+          businessId: params.id,
+          updatedFields: updatedKeys,
+        },
+        ipAddress,
+      })
+    }
 
     return NextResponse.json({ success: true, business: result.business })
   } catch (err) {

@@ -8,7 +8,7 @@ import {
   requireBusinessRole,
   updateStaffMemberInBusiness,
 } from '@/lib/tenants/repository'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
 const patchStaffSchema = z.object({
   displayName: z.string().trim().min(2).max(120).optional(),
@@ -52,7 +52,7 @@ export async function PATCH(
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
   }
 
-  await recordBusinessAuditLog({
+  await dispatchDomainEvent({
     businessId: params.id,
     actorUserId: session.id,
     actorName: session.name ?? null,
@@ -61,7 +61,7 @@ export async function PATCH(
     entityType: 'STAFF',
     entityId: params.memberId,
     summaryFa: `بروزرسانی اطلاعات همکار «${result.member?.displayName || params.memberId}»`,
-    metadata: { updatedFields: Object.keys(parsed.data) },
+    metadata: { businessId: params.id, memberId: params.memberId, updatedFields: Object.keys(parsed.data) },
     ipAddress: extractRequestIp(req),
   })
 
@@ -102,7 +102,7 @@ export async function PUT(
     rules: parsed.data.rules,
   })
 
-  await recordBusinessAuditLog({
+  await dispatchDomainEvent({
     businessId: params.id,
     actorUserId: session.id,
     actorName: session.name ?? null,
@@ -112,7 +112,7 @@ export async function PUT(
     entityType: 'AVAILABILITY',
     entityId: params.memberId,
     summaryFa: `بروزرسانی برنامهٔ ساعت کاری همکار (${rules.length} بازه)`,
-    metadata: { memberId: params.memberId, rulesCount: rules.length },
+    metadata: { businessId: params.id, memberId: params.memberId, rulesCount: rules.length },
     ipAddress: extractRequestIp(req),
   })
 

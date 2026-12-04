@@ -8,7 +8,7 @@ import {
   replaceIntakeFieldsForService,
   requireBusinessRole,
 } from '@/lib/tenants/repository'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
 const fieldSchema = z.object({
   key: z
@@ -71,7 +71,7 @@ export async function PUT(
   const fields = await replaceIntakeFieldsForService(params.id, parsed.data.fields)
 
   if (service.businessId) {
-    await recordBusinessAuditLog({
+    await dispatchDomainEvent({
       businessId: service.businessId,
       actorUserId: session.id,
       actorName: session.name ?? null,

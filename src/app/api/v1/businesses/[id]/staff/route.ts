@@ -8,7 +8,7 @@ import {
   listStaffForBusiness,
   requireBusinessRole,
 } from '@/lib/tenants/repository'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
 const createStaffSchema = z.object({
   displayName: z.string().trim().min(2, 'نام متخصص الزامی است.').max(120),
@@ -68,7 +68,7 @@ export async function POST(
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
   }
 
-  await recordBusinessAuditLog({
+  await dispatchDomainEvent({
     businessId: params.id,
     actorUserId: session.id,
     actorName: session.name ?? null,

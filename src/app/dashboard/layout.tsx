@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import {
+  Activity,
   BarChart3,
   BellRing,
   Building2,
@@ -39,6 +40,7 @@ const NAV = [
   { href: '/dashboard/bookings', label: 'نوبت‌های من', icon: 'calendar' },
   { href: '/dashboard/inbox', label: fa.chat.inboxNav, icon: 'chat' },
   { href: '/dashboard/audit-logs', label: fa.auditLogs.nav, icon: 'audit' },
+  { href: '/dashboard/activity-logs', label: fa.activityLogs.nav, icon: 'activity' },
   { href: '/settings/notifications', label: fa.notifications.nav, icon: 'bell' },
   { href: '/dashboard/clients', label: 'پروندهٔ مشتریان', icon: 'clients' },
   { href: '/dashboard/notes', label: 'یادداشت‌های خصوصی', icon: 'notes' },
@@ -69,6 +71,8 @@ function NavIcon({ name }: { name: string }) {
       return <MessageSquareText className="h-5 w-5" aria-hidden />
     case 'audit':
       return <History className="h-5 w-5" aria-hidden />
+    case 'activity':
+      return <Activity className="h-5 w-5" aria-hidden />
     case 'bell':
       return <BellRing className="h-5 w-5" aria-hidden />
     case 'clients':

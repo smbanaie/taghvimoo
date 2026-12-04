@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { getSessionFromRequest } from '@/lib/auth/session'
 import { updateBranchForBusiness } from '@/lib/tenants/repository'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
 const patchBranchSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
@@ -40,7 +40,7 @@ export async function PATCH(
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
   }
 
-  await recordBusinessAuditLog({
+  await dispatchDomainEvent({
     businessId: params.id,
     actorUserId: session.id,
     actorName: session.name ?? null,

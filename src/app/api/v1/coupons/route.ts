@@ -6,7 +6,7 @@ import {
   createCouponForBusiness,
   listCouponsForBusiness,
 } from '@/lib/finance/repository'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
 const createCouponSchema = z.object({
   businessId: z.string().trim().min(1),
@@ -70,7 +70,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (result.coupon) {
-    await recordBusinessAuditLog({
+    await dispatchDomainEvent({
       businessId: d.businessId,
       actorUserId: session.id,
       actorName: session.name ?? null,

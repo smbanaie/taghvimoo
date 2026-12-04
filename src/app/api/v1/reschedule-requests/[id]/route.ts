@@ -15,7 +15,7 @@ import {
 } from '@/lib/bookings/store'
 import { notifyBookingRescheduled } from '@/lib/notifications/booking-events'
 import { requireBusinessRole } from '@/lib/tenants/repository'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
 const schema = z.object({
   decision: z.enum(['APPROVE', 'DECLINE']),
@@ -80,7 +80,7 @@ export async function PATCH(
         data: { status: 'DECLINED' },
       })
       if (reqRow.booking.businessId) {
-        await recordBusinessAuditLog({
+        await dispatchDomainEvent({
           businessId: reqRow.booking.businessId,
           actorUserId: session.id,
           actorName: session.name ?? null,
@@ -150,7 +150,7 @@ export async function PATCH(
     })
 
     if (reqRow.booking.businessId) {
-      await recordBusinessAuditLog({
+      await dispatchDomainEvent({
         businessId: reqRow.booking.businessId,
         actorUserId: session.id,
         actorName: session.name ?? null,
@@ -196,7 +196,7 @@ export async function PATCH(
   if (decision === 'DECLINE') {
     updateRescheduleRequestInMemory(params.id, { status: 'DECLINED' })
     if (booking.businessId) {
-      await recordBusinessAuditLog({
+      await dispatchDomainEvent({
         businessId: booking.businessId,
         actorUserId: session.id,
         actorName: session.name ?? null,
@@ -243,7 +243,7 @@ export async function PATCH(
   )
 
   if (booking.businessId) {
-    await recordBusinessAuditLog({
+    await dispatchDomainEvent({
       businessId: booking.businessId,
       actorUserId: session.id,
       actorName: session.name ?? null,

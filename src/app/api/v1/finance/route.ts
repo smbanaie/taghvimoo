@@ -6,7 +6,7 @@ import {
   createPayoutRequest,
   getBusinessFinanceSummary,
 } from '@/lib/finance/repository'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
 const payoutSchema = z.object({
   businessId: z.string().trim().min(1),
@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (result.payout) {
-    await recordBusinessAuditLog({
+    await dispatchDomainEvent({
       businessId: parsed.data.businessId,
       actorUserId: session.id,
       actorName: session.name ?? null,

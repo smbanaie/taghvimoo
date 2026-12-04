@@ -266,4 +266,157 @@ test.describe('Phase P4 — Fee Waiver Audit Traceability & Central Event Dispat
     await expect(auditBody.locator('[data-testid="audit-row-HEADER_ADDED"]').first()).toBeVisible()
     await expect(auditBody.locator('[data-testid="audit-row-HEADER_REMOVED"]')).toBeVisible()
   })
+
+  test('ActivityLogs component streams real-time reservation & service events over SSE filtered by business and enforces stream RBAC', async ({
+    page,
+    browser,
+  }) => {
+    const ownerPhone = uniquePhone('live_own')
+    const outsiderPhone = uniquePhone('live_out')
+    const custPhone = uniquePhone('live_cust')
+    const ts = Date.now().toString().slice(-6)
+
+    // Unauthenticated SSE stream check -> 401
+    const unauthCtx = await browser.newContext()
+    try {
+      const unauthRes = await unauthCtx.request.get('/api/v1/events/stream?businessId=any')
+      expect(unauthRes.status()).toBe(401)
+    } finally {
+      await unauthCtx.close()
+    }
+
+    // Owner signs in and creates two businesses to verify per-business switching
+    await signInViaApi(page, ownerPhone)
+    const biz1Res = await page.request.post('/api/v1/businesses', {
+      data: {
+        name: 'مجموعه زنده یک',
+        slug: `live-biz1-${ts}`,
+        categoryId: 'clinic',
+        city: 'تهران',
+        isPublic: true,
+      },
+    })
+    expect(biz1Res.ok()).toBe(true)
+    const { business: biz1, branches: branches1 } = await biz1Res.json()
+
+    const biz2Res = await page.request.post('/api/v1/businesses', {
+      data: {
+        name: 'مجموعه زنده دو',
+        slug: `live-biz2-${ts}`,
+        categoryId: 'salon',
+        city: 'شیراز',
+        isPublic: false,
+      },
+    })
+    expect(biz2Res.ok()).toBe(true)
+    const { business: biz2 } = await biz2Res.json()
+
+    // Outsider RBAC checks on SSE stream
+    const outsiderCtx = await browser.newContext()
+    const outsiderPage = await outsiderCtx.newPage()
+    try {
+      await signInViaApi(outsiderPage, outsiderPhone)
+      const forbiddenBizStream = await outsiderPage.request.get(
+        `/api/v1/events/stream?businessId=${biz1.id}`,
+      )
+      expect(forbiddenBizStream.status()).toBe(403)
+      const forbiddenAdminStream = await outsiderPage.request.get(
+        '/api/v1/events/stream?scope=admin',
+      )
+      expect(forbiddenAdminStream.status()).toBe(403)
+    } finally {
+      await outsiderCtx.close()
+    }
+
+    // Create service + availability on Business 1 before opening /dashboard/activity-logs
+    const svcRes = await page.request.post('/api/v1/services', {
+      data: {
+        businessId: biz1.id,
+        branchId: branches1[0].id,
+        title: 'Live Consult',
+        titleFa: 'مشاوره زنده اولیه',
+        duration: 30,
+        priceToman: 350000,
+      },
+    })
+    expect(svcRes.status()).toBe(201)
+    const { service } = await svcRes.json()
+
+    await page.request.post('/api/availability', {
+      data: { weekday: 2, startTime: '08:00', endTime: '18:00' },
+    })
+
+    // Navigate to new /dashboard/activity-logs and wait for real-time EventSource connection
+    await page.goto('/dashboard/activity-logs')
+    const panel = page.locator('[data-testid="activity-logs-panel"]')
+    await expect(panel).toBeVisible()
+    await expect(page.locator('[data-testid="activity-live-status"]')).toContainText(
+      'اتصال زنده برقرار است',
+    )
+
+    // Switch to Business 2 -> only Business 2 events shown; switch back to Business 1
+    await page.selectOption('[data-testid="audit-business-select"]', biz2.id)
+    const tableBody = page.locator('[data-testid="audit-log-table-body"]')
+    await expect(tableBody).toContainText('مجموعه زنده دو')
+    await expect(tableBody).not.toContainText('مشاوره زنده اولیه')
+
+    await page.selectOption('[data-testid="audit-business-select"]', biz1.id)
+    await expect(tableBody).toContainText('مشاوره زنده اولیه')
+    await expect(tableBody.locator('[data-testid="audit-row-RESERVATION_CREATED"]')).toHaveCount(0)
+
+    // Wait for live SSE connection on Business 1 after switching back
+    await expect(page.locator('[data-testid="activity-live-status"]')).toContainText(
+      'اتصال زنده برقرار است',
+    )
+
+    // Trigger live mutations WITHOUT reloading `/dashboard/activity-logs`:
+    // (a) Customer creates a new reservation from an independent browser context
+    // (b) Service price is updated via API
+    const custCtx = await browser.newContext()
+    const custPage = await custCtx.newPage()
+    try {
+      await signInViaApi(custPage, custPhone)
+      const bkRes = await custPage.request.post('/api/bookings', {
+        data: {
+          eventTypeId: service.id,
+          attendeeName: 'کاربر جریان زنده',
+          attendeePhone: custPhone,
+          startTime: '2026-12-10T07:00:00.000Z',
+          paymentMethod: 'CASH',
+        },
+      })
+      expect(bkRes.ok()).toBe(true)
+    } finally {
+      await custCtx.close()
+    }
+
+    const patchSvcRes = await page.request.patch(`/api/v1/services/${service.id}`, {
+      data: { priceToman: 420000, titleFa: 'مشاوره زنده ارتقایافته' },
+    })
+    expect(patchSvcRes.ok()).toBe(true)
+
+    // Assert BOTH events appear live in the open ActivityLogs table without reloading
+    await expect(tableBody.locator('[data-testid="audit-row-RESERVATION_CREATED"]')).toBeVisible({
+      timeout: 10000,
+    })
+    await expect(tableBody).toContainText('کاربر جریان زنده')
+    await expect(tableBody.locator('[data-testid="audit-row-SERVICE_UPDATED"]')).toBeVisible({
+      timeout: 10000,
+    })
+
+    // Test quick category filter ("خدمات" hides booking row; "همه" restores both)
+    await page.click('[data-testid="activity-quick-filter-SERVICE"]')
+    await expect(tableBody.locator('[data-testid="audit-row-SERVICE_UPDATED"]')).toBeVisible()
+    await expect(tableBody.locator('[data-testid="audit-row-RESERVATION_CREATED"]')).toHaveCount(0)
+
+    await page.click('[data-testid="activity-quick-filter-ALL"]')
+    await expect(tableBody.locator('[data-testid="audit-row-RESERVATION_CREATED"]')).toBeVisible()
+
+    // Also confirm compact ActivityLogs widget renders on /dashboard home and filters by business
+    await page.goto('/dashboard')
+    await expect(page.locator('[data-testid="activity-logs-panel"]')).toBeVisible()
+    await page.selectOption('[data-testid="audit-business-select"]', biz1.id)
+    await expect(page.locator('[data-testid="audit-row-RESERVATION_CREATED"]')).toBeVisible()
+  })
 })
+

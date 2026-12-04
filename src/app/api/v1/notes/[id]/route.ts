@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { getSessionFromRequest } from '@/lib/auth/session'
 import { deleteClientNote, updateClientNote } from '@/lib/notes/repository'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
 const checklistItemSchema = z.object({
   id: z.string().trim().max(80).optional(),
@@ -71,7 +71,7 @@ export async function PATCH(
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
   }
 
-  await recordBusinessAuditLog({
+  await dispatchDomainEvent({
     businessId,
     actorUserId: session.id,
     actorName: session.name ?? null,
@@ -113,7 +113,7 @@ export async function DELETE(
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
   }
 
-  await recordBusinessAuditLog({
+  await dispatchDomainEvent({
     businessId,
     actorUserId: session.id,
     actorName: session.name ?? null,

@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { getSessionFromRequest } from '@/lib/auth/session'
 import { updateCouponForBusiness } from '@/lib/finance/repository'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
 const patchSchema = z.object({
   isActive: z.boolean().optional(),
@@ -31,7 +31,7 @@ export async function PATCH(
   }
 
   if (result.coupon) {
-    await recordBusinessAuditLog({
+    await dispatchDomainEvent({
       businessId: result.coupon.businessId,
       actorUserId: session.id,
       actorName: session.name ?? null,

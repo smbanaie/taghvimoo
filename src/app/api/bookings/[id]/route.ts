@@ -18,7 +18,7 @@ import {
 } from '@/lib/notifications/booking-events'
 import { requireBusinessRole } from '@/lib/tenants/repository'
 import { refundMembershipCredit } from '@/lib/finance/repository'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 import { normalizeIranianPhone } from '@/lib/phone'
 
 const patchBookingSchema = z.object({
@@ -184,7 +184,7 @@ export async function PATCH(
         })
 
         if (existing.businessId) {
-          await recordBusinessAuditLog({
+          await dispatchDomainEvent({
             businessId: existing.businessId,
             actorUserId: session.id,
             actorName: session.name ?? null,
@@ -193,7 +193,7 @@ export async function PATCH(
             entityType: 'BOOKING',
             entityId: params.id,
             summaryFa: `تغییر زمان نوبت «${existing.attendeeName}» به ${nextJalali} ساعت ${timeLabel(nextStart)}`,
-            metadata: { newJalaliDate: nextJalali, newTime: timeLabel(nextStart) },
+            metadata: { businessId: existing.businessId, newJalaliDate: nextJalali, newTime: timeLabel(nextStart) },
             ipAddress: extractRequestIp(req),
           })
         }
@@ -283,7 +283,7 @@ export async function PATCH(
       })
 
       if (existing.businessId) {
-        await recordBusinessAuditLog({
+        await dispatchDomainEvent({
           businessId: existing.businessId,
           actorUserId: session.id,
           actorName: session.name ?? null,
@@ -292,7 +292,7 @@ export async function PATCH(
           entityType: 'BOOKING',
           entityId: params.id,
           summaryFa: `تغییر زمان نوبت «${existing.attendeeName}» به ${nextJalali} ساعت ${timeLabel(nextStart)}`,
-          metadata: { newJalaliDate: nextJalali, newTime: timeLabel(nextStart) },
+          metadata: { businessId: existing.businessId, newJalaliDate: nextJalali, newTime: timeLabel(nextStart) },
           ipAddress: extractRequestIp(req),
         })
       }
@@ -404,7 +404,7 @@ export async function PATCH(
             : targetStatus === 'rejected'
               ? 'رد'
               : 'لغو'
-        await recordBusinessAuditLog({
+        await dispatchDomainEvent({
           businessId: existing.businessId,
           actorUserId: session.id,
           actorName: session.name ?? existing.attendeeName,
@@ -416,7 +416,7 @@ export async function PATCH(
           summaryFa: isManager
             ? `${label} نوبت «${existing.attendeeName}» برای «${eventTitle}» (${jDate})`
             : `لغو نوبت توسط مشتری «${existing.attendeeName}» برای «${eventTitle}» (${jDate})`,
-          metadata: { status: targetStatus, rejectionReason: rejectionReason ?? null },
+          metadata: { businessId: existing.businessId, status: targetStatus, rejectionReason: rejectionReason ?? null },
           ipAddress: extractRequestIp(req),
         })
       }
@@ -510,7 +510,7 @@ export async function PATCH(
           : targetStatus === 'rejected'
             ? 'رد'
             : 'لغو'
-      await recordBusinessAuditLog({
+      await dispatchDomainEvent({
         businessId: memExisting.businessId,
         actorUserId: session.id,
         actorName: session.name ?? memExisting.attendeeName,
@@ -522,7 +522,7 @@ export async function PATCH(
         summaryFa: isMemManager
           ? `${label} نوبت «${memExisting.attendeeName}» برای «${memExisting.eventTitle}» (${memExisting.jalaliDateFa})`
           : `لغو نوبت توسط مشتری «${memExisting.attendeeName}» برای «${memExisting.eventTitle}» (${memExisting.jalaliDateFa})`,
-        metadata: { status: targetStatus, rejectionReason: rejectionReason ?? null },
+        metadata: { businessId: memExisting.businessId, status: targetStatus, rejectionReason: rejectionReason ?? null },
         ipAddress: extractRequestIp(req),
       })
     }

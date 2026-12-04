@@ -319,6 +319,59 @@ export default function SuperAdminPage() {
     }
   }, [eventsBusinessId, eventsEntityType, session, error, loadEvents])
 
+  useEffect(() => {
+    if (!session || session.platformRole !== 'SUPER_ADMIN' || error) return
+    const sp = new URLSearchParams({ scope: 'admin' })
+    if (eventsBusinessId) sp.set('businessId', eventsBusinessId)
+    if (eventsEntityType) sp.set('entityType', eventsEntityType)
+
+    const source = new EventSource(`/api/v1/events/stream?${sp.toString()}`, {
+      withCredentials: true,
+    })
+
+    source.onmessage = (msg) => {
+      try {
+        const parsed = JSON.parse(msg.data) as {
+          type?: string
+          log?: AdminEventItem
+        }
+        if (parsed.type === 'event' && parsed.log) {
+          const incoming = parsed.log
+          const q = eventsSearch.trim().toLowerCase()
+          if (q) {
+            const hay = [
+              incoming.businessName || '',
+              incoming.businessId,
+              incoming.summaryFa,
+              incoming.actorName || '',
+              incoming.actorPhone || '',
+              incoming.action,
+              incoming.entityType,
+            ]
+              .join(' ')
+              .toLowerCase()
+            if (!hay.includes(q)) return
+          }
+          let added = false
+          setEvents((prev) => {
+            if (prev.some((e) => e.id === incoming.id)) return prev
+            added = true
+            return [incoming, ...prev].slice(0, 120)
+          })
+          if (added) {
+            setEventsTotal((t) => t + 1)
+          }
+        }
+      } catch {
+        // Ignore malformed SSE event payload
+      }
+    }
+
+    return () => {
+      source.close()
+    }
+  }, [session, error, eventsBusinessId, eventsEntityType, eventsSearch])
+
   const moderate = async (
     businessId: string,
     patch: { isPublic?: boolean; status?: 'ACTIVE' | 'SUSPENDED' },

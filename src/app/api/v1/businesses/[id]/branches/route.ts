@@ -7,7 +7,7 @@ import {
   listBranchesForBusiness,
   requireBusinessRole,
 } from '@/lib/tenants/repository'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
 const createBranchSchema = z.object({
   name: z.string().trim().min(2, 'نام شعبه الزامی است.').max(120),
@@ -59,7 +59,7 @@ export async function POST(
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
   }
 
-  await recordBusinessAuditLog({
+  await dispatchDomainEvent({
     businessId: params.id,
     actorUserId: session.id,
     actorName: session.name ?? null,

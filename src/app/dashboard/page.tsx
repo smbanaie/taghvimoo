@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { fetchCurrentSession } from '@/lib/auth/session-client'
 import { toPersianDigits } from '@/lib/jalali/adapter'
 import type { SessionUser } from '@/lib/auth/session'
+import { ActivityLogs } from '@/components/dashboard/activity-logs'
 
 type BookingRow = {
   id: string
@@ -206,6 +207,14 @@ export default function DashboardPage() {
           </table>
         </div>
       </div>
+
+      <ActivityLogs
+        compact={true}
+        showHeader={false}
+        showInboxLink={false}
+        showDateRangeFilter={false}
+        enableRealtime={true}
+      />
     </div>
   )
 }

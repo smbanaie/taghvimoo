@@ -8,7 +8,7 @@ import {
   listBusinessesForUser,
   listStaffForBusiness,
 } from '@/lib/tenants/repository'
-import { extractRequestIp, recordBusinessAuditLog } from '@/lib/audit/repository'
+import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
 const createBusinessSchema = z.object({
   name: z.string().trim().min(2, 'نام کسب‌وکار باید حداقل ۲ کاراکتر باشد.').max(120),
@@ -76,7 +76,7 @@ export async function POST(req: NextRequest) {
       listStaffForBusiness(result.business.id),
     ])
 
-    await recordBusinessAuditLog({
+    await dispatchDomainEvent({
       businessId: result.business.id,
       actorUserId: session.id,
       actorName: session.name ?? null,
