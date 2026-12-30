@@ -383,11 +383,17 @@ export default function FinanceDashboardPage() {
                           {toPersianDigits(formatJalali(toJalaliDisplay(new Date(row.createdAt))))}
                         </td>
                         <td
-                          className={`px-5 py-3.5 text-xs font-bold tabular-nums ${
+                          className={`whitespace-nowrap px-5 py-3.5 text-xs font-bold tabular-nums ${
                             row.amountToman >= 0 ? 'text-emerald-700' : 'text-red-700'
                           }`}
                         >
-                          {formatToman(row.amountToman)}
+                          <bdi dir="ltr">
+                            {row.amountToman < 0 ? '−' : ''}
+                            {toPersianDigits(
+                              new Intl.NumberFormat('en-US').format(Math.abs(Math.round(row.amountToman))),
+                            )}
+                          </bdi>{' '}
+                          تومان
                         </td>
                         <td className="px-5 py-3.5 text-xs font-semibold text-slate-800 tabular-nums">
                           {formatToman(row.balanceAfterToman)}

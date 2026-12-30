@@ -135,13 +135,25 @@ export default function ReportsDashboardPage() {
   const reportSeqRef = useRef(0)
 
   const loadFilters = useCallback(async (bizId: string) => {
-    const [bRes, sRes] = await Promise.all([
-      fetch(`/api/v1/branches?businessId=${encodeURIComponent(bizId)}`, { credentials: 'include' }),
-      fetch(`/api/v1/staff?businessId=${encodeURIComponent(bizId)}`, { credentials: 'include' }),
-    ])
-    const [bData, sData] = await Promise.all([bRes.json(), sRes.json()])
-    setBranches(Array.isArray(bData.branches) ? bData.branches : [])
-    setStaff(Array.isArray(sData.staff) ? sData.staff : [])
+    try {
+      const [bRes, sRes] = await Promise.all([
+        fetch(`/api/v1/businesses/${encodeURIComponent(bizId)}/branches`, {
+          credentials: 'include',
+        }),
+        fetch(`/api/v1/businesses/${encodeURIComponent(bizId)}/staff`, {
+          credentials: 'include',
+        }),
+      ])
+      const [bData, sData] = await Promise.all([
+        bRes.ok ? bRes.json() : { branches: [] },
+        sRes.ok ? sRes.json() : { staff: [] },
+      ])
+      setBranches(Array.isArray(bData.branches) ? bData.branches : [])
+      setStaff(Array.isArray(sData.staff) ? sData.staff : [])
+    } catch {
+      setBranches([])
+      setStaff([])
+    }
   }, [])
 
   const buildQuery = useCallback(

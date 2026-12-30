@@ -199,13 +199,13 @@ export default function DashboardLayout({
             </p>
           </div>
 
-          <nav className="flex-1 space-y-1 overflow-y-auto p-3">
+          <nav className="flex-1 space-y-0.5 overflow-y-auto p-3">
             {navItems.map((item) => (
               <a
                 key={item.href}
                 href={item.href}
                 aria-current={isActive(item.href) ? 'page' : undefined}
-                className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+                className={`flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition ${
                   isActive(item.href)
                     ? 'bg-primary/10 text-primary'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'

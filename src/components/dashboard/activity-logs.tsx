@@ -396,18 +396,18 @@ export function ActivityLogs({
   return (
     <div className="space-y-5" data-testid="activity-logs-panel">
       {showHeader && (
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0 flex-1">
             <p className="eyebrow">کنسول حسابرسی و جریان رویدادهای کسب‌وکار</p>
             <h1 className="mt-2 text-2xl font-bold text-slate-900">{title}</h1>
             <p className="mt-1 max-w-2xl text-sm text-slate-500">{subtitle}</p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 lg:flex-nowrap">
             {showInboxLink && (
               <a
                 href="/dashboard/inbox"
-                className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
               >
                 <Inbox className="h-4 w-4 text-primary" aria-hidden />
                 {fa.chat.inboxNav}
@@ -416,7 +416,7 @@ export function ActivityLogs({
             <select
               value={selectedBusinessId}
               onChange={(e) => setSelectedBusinessId(e.target.value)}
-              className="field h-10 max-w-xs"
+              className="field h-10 w-56 shrink-0"
               data-testid="audit-business-select"
               aria-label="انتخاب کسب‌وکار"
             >
@@ -432,7 +432,7 @@ export function ActivityLogs({
 
       {/* Filter Toolbar & Live Stream Control */}
       <div className="surface space-y-3 p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+        <div className="flex flex-col gap-3 border-b border-slate-100 pb-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-1.5">
             {QUICK_ENTITY_FILTERS.map((opt) => {
               const active = entityType === opt.value
@@ -442,7 +442,7 @@ export function ActivityLogs({
                   type="button"
                   onClick={() => setEntityType(opt.value)}
                   data-testid={`activity-quick-filter-${opt.value || 'ALL'}`}
-                  className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                  className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
                     active
                       ? 'bg-slate-900 text-white'
                       : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -454,12 +454,12 @@ export function ActivityLogs({
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-xs">
+          <div className="flex shrink-0 flex-wrap items-center gap-2.5 text-xs sm:flex-nowrap">
             {!showHeader && (
               <select
                 value={selectedBusinessId}
                 onChange={(e) => setSelectedBusinessId(e.target.value)}
-                className="field h-9 max-w-[14rem] text-xs"
+                className="field h-8 w-44 shrink-0 text-xs"
                 data-testid="audit-business-select"
                 aria-label="انتخاب کسب‌وکار"
               >
@@ -472,20 +472,20 @@ export function ActivityLogs({
             )}
 
             <div
-              className="flex items-center gap-2 text-xs text-slate-600"
+              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs text-slate-600"
               data-testid="activity-live-status"
             >
               {liveStatus === 'connected' && (
-                <span className="h-2 w-2 rounded-full bg-emerald-600 animate-pulse" aria-hidden />
+                <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-600 animate-pulse" aria-hidden />
               )}
               {liveStatus === 'connecting' && (
-                <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden />
+                <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" aria-hidden />
               )}
               {liveStatus === 'error' && (
-                <span className="h-2 w-2 rounded-full bg-red-600" aria-hidden />
+                <span className="h-2 w-2 shrink-0 rounded-full bg-red-600" aria-hidden />
               )}
               {liveStatus === 'paused' && (
-                <span className="h-2 w-2 rounded-full bg-slate-300" aria-hidden />
+                <span className="h-2 w-2 shrink-0 rounded-full bg-slate-300" aria-hidden />
               )}
               <span>
                 {liveStatus === 'connected'
@@ -503,7 +503,7 @@ export function ActivityLogs({
                 type="button"
                 onClick={() => setLiveEnabled((v) => !v)}
                 data-testid="activity-live-toggle"
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
               >
                 {liveEnabled ? (
                   <>

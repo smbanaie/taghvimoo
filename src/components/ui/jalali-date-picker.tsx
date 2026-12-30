@@ -155,7 +155,7 @@ export function JalaliDatePicker({
             >
               {selected
                 ? `${PERSIAN_MONTHS[selected.jm - 1]} ${formatJalali(selected)} (${toPersianDigits(formatJalali(selected))})`
-                : 'هنوز تاریخی انتخاب نشده است'}
+                : 'انتخاب نشده'}
             </p>
           </div>
         </div>
