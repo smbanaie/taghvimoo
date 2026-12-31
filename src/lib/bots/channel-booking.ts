@@ -1,11 +1,13 @@
 // src/lib/bots/channel-booking.ts
 // Shared server-side helper for Telegram & Instagram conversational bots.
-// Enforces the exact same slot availability, staff conflict, capacity,
-// platform fee breakdown, and notification outbox rules as web bookings.
+// Enforces strict Gregorian calendar validation, IANA timezone conversion,
+// min lead time, unified slot lock key, PostgreSQL advisory-locked DB re-check,
+// platform fee breakdown, and notification outbox rules (H1).
 import crypto from 'node:crypto'
 import { prisma } from '@/lib/prisma'
 import { isDatabaseReady } from '@/lib/auth/session-helpers'
 import {
+  acquirePgSlotAdvisoryLock,
   addBooking,
   hasOverlap,
   isBookingBlockingStatus,
@@ -30,19 +32,88 @@ import { dispatchDomainEvent } from '@/lib/events/dispatcher'
 
 export type BotSourceChannel = 'TELEGRAM' | 'INSTAGRAM'
 
-function timeLabelTehran(date: Date): string {
+function resolveValidTimeZone(tz?: string | null): string {
+  const candidate = tz?.trim() || 'Asia/Tehran'
+  try {
+    new Intl.DateTimeFormat('en-GB', { timeZone: candidate })
+    return candidate
+  } catch {
+    return 'Asia/Tehran'
+  }
+}
+
+function timeLabelInZone(date: Date, timeZone: string): string {
   return new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Tehran',
+    timeZone,
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
   }).format(date)
 }
 
+function parseStrictZonedDateTime(
+  ymd: string,
+  hm: string,
+  timeZone: string,
+): Date | null {
+  const ymdMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd)
+  const hmMatch = /^(\d{2}):(\d{2})$/.exec(hm)
+  if (!ymdMatch || !hmMatch) return null
+
+  const year = Number(ymdMatch[1])
+  const month = Number(ymdMatch[2])
+  const day = Number(ymdMatch[3])
+  const hour = Number(hmMatch[1])
+  const minute = Number(hmMatch[2])
+
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59) {
+    return null
+  }
+
+  // Reject Gregorian calendar rollover (e.g. 2027-02-31 -> 2027-03-03)
+  const calendarCheck = new Date(Date.UTC(year, month - 1, day, hour, minute, 0))
+  if (
+    calendarCheck.getUTCFullYear() !== year ||
+    calendarCheck.getUTCMonth() !== month - 1 ||
+    calendarCheck.getUTCDate() !== day
+  ) {
+    return null
+  }
+
+  const guessUtc = calendarCheck.getTime()
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  })
+  const getParts = (ms: number) => {
+    const parts = formatter.formatToParts(new Date(ms))
+    const map: Record<string, number> = {}
+    for (const p of parts) {
+      if (p.type !== 'literal') map[p.type] = Number(p.value)
+    }
+    const h = map.hour === 24 ? 0 : map.hour
+    return Date.UTC(map.year, map.month - 1, map.day, h, map.minute, map.second ?? 0)
+  }
+
+  const firstOffset = getParts(guessUtc) - guessUtc
+  let resolved = guessUtc - firstOffset
+  const refinedOffset = getParts(resolved) - resolved
+  if (refinedOffset !== firstOffset) {
+    resolved = guessUtc - refinedOffset
+  }
+  return new Date(resolved)
+}
+
 export async function createBotChannelBooking(params: {
   slug: string
-  dateYmd: string // YYYY-MM-DD (Gregorian)
-  timeHm: string // HH:MM (Tehran time)
+  dateYmd: string
+  timeHm: string
   attendeePhone: string
   attendeeName?: string
   customerId?: string | null
@@ -73,21 +144,41 @@ export async function createBotChannelBooking(params: {
     return { ok: false, status: 404, error: 'خدمت فعالی برای این کسب‌وکار تعریف نشده است.' }
   }
 
+  const dbReady = await isDatabaseReady()
+  const ownerTz = dbReady
+    ? (
+        await prisma.user.findUnique({
+          where: { id: business.ownerId },
+          select: { timezone: true },
+        })
+      )?.timezone
+    : null
+  const timeZone = resolveValidTimeZone(ownerTz)
   const normalizedYmd = normalizeDigits(params.dateYmd).trim()
   const normalizedHm = normalizeDigits(params.timeHm).trim()
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(normalizedYmd) || !/^\d{2}:\d{2}$/.test(normalizedHm)) {
+  const start = parseStrictZonedDateTime(normalizedYmd, normalizedHm, timeZone)
+  if (!start || isNaN(start.getTime())) {
     return {
       ok: false,
       status: 400,
-      error: 'فرمت تاریخ یا ساعت معتبر نیست (مثال: 2027-02-06 10:00).',
+      error: 'تاریخ یا ساعت معتبر نیست (مثال: 2027-02-06 10:00).',
     }
   }
 
-  // Tehran is fixed UTC+03:30
-  const start = new Date(`${normalizedYmd}T${normalizedHm}:00+03:30`)
-  if (isNaN(start.getTime())) {
-    return { ok: false, status: 400, error: 'تاریخ یا ساعت نامعتبر است.' }
+  const nowMs = Date.now()
+  if (start.getTime() <= nowMs) {
+    return { ok: false, status: 400, error: 'امکان ثبت رزرو برای زمان گذشته وجود ندارد.' }
   }
+
+  const minLeadMinutes = Math.max(0, selectedService.bookingMinLead ?? 60)
+  if (start.getTime() < nowMs + minLeadMinutes * 60000) {
+    return {
+      ok: false,
+      status: 400,
+      error: `حداقل فاصلهٔ زمانی تا شروع نوبت ${minLeadMinutes} دقیقه است.`,
+    }
+  }
+
   const end = new Date(start.getTime() + selectedService.duration * 60000)
 
   const canonicalPhone = normalizeIranianPhone(params.attendeePhone)
@@ -97,7 +188,6 @@ export async function createBotChannelBooking(params: {
 
   const bufferedStart = new Date(start.getTime() - selectedService.bufferBeforeMin * 60000)
   const bufferedEnd = new Date(end.getTime() + selectedService.bufferAfterMin * 60000)
-  const dbReady = await isDatabaseReady()
 
   const candidateIds = await resolveCandidateStaffIds({
     businessId: business.id,
@@ -106,79 +196,10 @@ export async function createBotChannelBooking(params: {
     requestedStaffId: null,
   })
 
-  const lockKey = `slot:${business.id}:${selectedService.id}:${normalizedYmd}:${normalizedHm}`
+  // Unified lock namespace matching web POST /api/bookings so web and bot bookings serialize together (H1)
+  const lockKey = `booking:${selectedService.id}:${start.toISOString()}`
 
   return withBookingSlotLock(lockKey, async () => {
-    let assignedStaffId: string | null = null
-    let assignedStaffName: string | null = null
-
-    if (candidateIds.length > 0) {
-      if (selectedService.capacity > 1) {
-        const count = dbReady
-          ? await prisma.booking.count({
-              where: {
-                eventTypeId: selectedService.id,
-                status: { notIn: ['cancelled', 'rejected'] },
-                startTime: { lt: bufferedEnd },
-                endTime: { gt: bufferedStart },
-              },
-            })
-          : listAllBookingsInMemory().filter(
-              (b) =>
-                b.eventTypeId === selectedService.id &&
-                isBookingBlockingStatus(b.status) &&
-                b.startTime < bufferedEnd &&
-                b.endTime > bufferedStart,
-            ).length
-
-        if (count >= selectedService.capacity) {
-          return {
-            ok: false,
-            status: 409,
-            error: 'ظرفیت این زمان تکمیل شده است. لطفاً ساعت دیگری انتخاب کنید.',
-          }
-        }
-        assignedStaffId = candidateIds[0]
-      } else {
-        for (const cid of candidateIds) {
-          const busy = dbReady
-            ? await prisma.booking.findFirst({
-                where: {
-                  staffMemberId: cid,
-                  status: { notIn: ['cancelled', 'rejected'] },
-                  startTime: { lt: bufferedEnd },
-                  endTime: { gt: bufferedStart },
-                },
-                select: { id: true },
-              })
-            : hasOverlap(
-                business.ownerId,
-                selectedService.id,
-                bufferedStart,
-                bufferedEnd,
-                undefined,
-                cid,
-                1,
-              )
-          if (!busy) {
-            assignedStaffId = cid
-            break
-          }
-        }
-        if (!assignedStaffId) {
-          return {
-            ok: false,
-            status: 409,
-            error: 'این ساعت پر است. لطفاً زمان دیگری انتخاب کنید.',
-          }
-        }
-      }
-
-      const staffList = await listStaffForBusiness(business.id)
-      assignedStaffName =
-        staffList.find((m) => m.id === assignedStaffId)?.displayName ?? null
-    }
-
     const feePolicy: PlatformFeePolicyInput = {
       platformFeeRateBps: business.platformFeeRateBps,
       platformFeeExpiresAt: business.platformFeeExpiresAt,
@@ -198,6 +219,167 @@ export async function createBotChannelBooking(params: {
     const titleFa = selectedService.titleFa || selectedService.title
     const initialStatus = selectedService.requiresApproval ? 'PENDING_APPROVAL' : 'confirmed'
     const attendeeName = params.attendeeName?.trim() || 'مشتری ربات'
+    const staffList = await listStaffForBusiness(business.id)
+
+    let assignedStaffId: string | null = null
+    let assignedStaffName: string | null = null
+
+    if (dbReady) {
+      const txResult = await prisma.$transaction(async (tx) => {
+        await acquirePgSlotAdvisoryLock(tx, lockKey)
+
+        let pickedStaffId: string | null = null
+        if (candidateIds.length > 0) {
+          if (selectedService.capacity > 1) {
+            const count = await tx.booking.count({
+              where: {
+                eventTypeId: selectedService.id,
+                status: { notIn: ['cancelled', 'rejected'] },
+                startTime: { lt: bufferedEnd },
+                endTime: { gt: bufferedStart },
+              },
+            })
+            if (count >= selectedService.capacity) {
+              return {
+                conflict: 'ظرفیت این زمان تکمیل شده است. لطفاً ساعت دیگری انتخاب کنید.',
+              }
+            }
+            pickedStaffId = candidateIds[0]
+          } else {
+            for (const cid of candidateIds) {
+              const busy = await tx.booking.findFirst({
+                where: {
+                  staffMemberId: cid,
+                  status: { notIn: ['cancelled', 'rejected'] },
+                  startTime: { lt: bufferedEnd },
+                  endTime: { gt: bufferedStart },
+                },
+                select: { id: true },
+              })
+              if (!busy) {
+                pickedStaffId = cid
+                break
+              }
+            }
+            if (!pickedStaffId) {
+              return { conflict: 'این ساعت پر است. لطفاً زمان دیگری انتخاب کنید.' }
+            }
+          }
+        } else {
+          const clash = await tx.booking.findFirst({
+            where: {
+              eventTypeId: selectedService.id,
+              status: { notIn: ['cancelled', 'rejected'] },
+              startTime: { lt: bufferedEnd },
+              endTime: { gt: bufferedStart },
+            },
+            select: { id: true },
+          })
+          if (clash) {
+            return { conflict: 'این ساعت پر است. لطفاً زمان دیگری انتخاب کنید.' }
+          }
+        }
+
+        await tx.booking.create({
+          data: {
+            id,
+            eventTypeId: selectedService.id,
+            userId: business.ownerId,
+            businessId: business.id,
+            branchId: selectedService.branchId ?? null,
+            staffMemberId: pickedStaffId,
+            customerId: params.customerId ?? null,
+            attendeeName,
+            attendeePhone: canonicalPhone,
+            startTime: start,
+            endTime: end,
+            status: initialStatus,
+            sourceChannel: params.sourceChannel,
+            paymentMethod: finalPaymentMethod,
+            paymentStatus: finalPaymentStatus,
+            grossAmountToman: breakdown.grossAmountToman,
+            discountAmountToman: breakdown.discountAmountToman,
+            netAmountToman: breakdown.netAmountToman,
+            basePlatformFeeToman: finalPaymentMethod === 'FREE' ? 0 : breakdown.basePlatformFeeToman,
+            platformFeeDiscountToman:
+              finalPaymentMethod === 'FREE' ? 0 : breakdown.platformFeeDiscountToman,
+            platformFeeToman: finalPaymentMethod === 'FREE' ? 0 : breakdown.platformFeeToman,
+            jalaliDateFa: jalaliDate,
+          },
+        })
+
+        return { conflict: null, pickedStaffId }
+      })
+
+      if (txResult.conflict) {
+        return { ok: false, status: 409, error: txResult.conflict }
+      }
+      assignedStaffId = txResult.pickedStaffId ?? null
+    } else {
+      if (candidateIds.length > 0) {
+        if (selectedService.capacity > 1) {
+          const count = listAllBookingsInMemory().filter(
+            (b) =>
+              b.eventTypeId === selectedService.id &&
+              isBookingBlockingStatus(b.status) &&
+              b.startTime < bufferedEnd &&
+              b.endTime > bufferedStart,
+          ).length
+          if (count >= selectedService.capacity) {
+            return {
+              ok: false,
+              status: 409,
+              error: 'ظرفیت این زمان تکمیل شده است. لطفاً ساعت دیگری انتخاب کنید.',
+            }
+          }
+          assignedStaffId = candidateIds[0]
+        } else {
+          for (const cid of candidateIds) {
+            const busy = hasOverlap(
+              business.ownerId,
+              selectedService.id,
+              bufferedStart,
+              bufferedEnd,
+              undefined,
+              cid,
+              1,
+            )
+            if (!busy) {
+              assignedStaffId = cid
+              break
+            }
+          }
+          if (!assignedStaffId) {
+            return {
+              ok: false,
+              status: 409,
+              error: 'این ساعت پر است. لطفاً زمان دیگری انتخاب کنید.',
+            }
+          }
+        }
+      } else if (
+        hasOverlap(
+          business.ownerId,
+          selectedService.id,
+          bufferedStart,
+          bufferedEnd,
+          undefined,
+          undefined,
+          selectedService.capacity,
+        )
+      ) {
+        return {
+          ok: false,
+          status: 409,
+          error: 'این ساعت پر است. لطفاً زمان دیگری انتخاب کنید.',
+        }
+      }
+    }
+
+    if (assignedStaffId) {
+      assignedStaffName =
+        staffList.find((m) => m.id === assignedStaffId)?.displayName ?? null
+    }
 
     const booking: BookingRecord = {
       id,
@@ -229,48 +411,21 @@ export async function createBotChannelBooking(params: {
       createdAt: new Date(),
     }
 
-    if (dbReady) {
-      await prisma.booking.create({
-        data: {
-          id,
-          eventTypeId: selectedService.id,
-          userId: business.ownerId,
-          businessId: business.id,
-          branchId: selectedService.branchId ?? null,
-          staffMemberId: assignedStaffId,
-          customerId: params.customerId ?? null,
-          attendeeName,
-          attendeePhone: canonicalPhone,
-          startTime: start,
-          endTime: end,
-          status: initialStatus,
-          sourceChannel: params.sourceChannel,
-          paymentMethod: finalPaymentMethod,
-          paymentStatus: finalPaymentStatus,
-          grossAmountToman: booking.grossAmountToman ?? 0,
-          discountAmountToman: booking.discountAmountToman ?? 0,
-          netAmountToman: booking.netAmountToman ?? 0,
-          basePlatformFeeToman: booking.basePlatformFeeToman ?? 0,
-          platformFeeDiscountToman: booking.platformFeeDiscountToman ?? 0,
-          platformFeeToman: booking.platformFeeToman ?? 0,
-          jalaliDateFa: jalaliDate,
-        },
-      })
-    }
-
     addBooking(booking)
 
-    const tLabel = timeLabelTehran(start)
-    await notifyBookingConfirmed({
-      bookingId: id,
-      businessId: business.id,
-      customerUserId: params.customerId ?? null,
-      customerPhone: canonicalPhone,
-      customerName: attendeeName,
-      eventTitle: titleFa,
-      jalaliDate,
-      timeLabel: tLabel,
-    })
+    const tLabel = timeLabelInZone(start, timeZone)
+    if (initialStatus === 'confirmed') {
+      await notifyBookingConfirmed({
+        bookingId: id,
+        businessId: business.id,
+        customerUserId: params.customerId ?? null,
+        customerPhone: canonicalPhone,
+        customerName: attendeeName,
+        eventTitle: titleFa,
+        jalaliDate,
+        timeLabel: tLabel,
+      })
+    }
     await notifyOwnerNewBooking({
       bookingId: id,
       businessId: business.id,

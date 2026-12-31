@@ -29,6 +29,16 @@ export async function POST(
     )
   }
 
+  if (parsed.data.confirmText !== undefined) {
+    const normalizedConfirm = parsed.data.confirmText.trim().toUpperCase()
+    if (normalizedConfirm !== 'TRANSFER' && normalizedConfirm !== 'انتقال') {
+      return NextResponse.json(
+        { error: 'عبارت تأیید انتقال مالکیت نامعتبر است.' },
+        { status: 400 },
+      )
+    }
+  }
+
   const result = await transferBusinessOwnership({
     businessId: params.id,
     actorUserId: session.id,

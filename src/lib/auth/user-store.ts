@@ -1,7 +1,7 @@
 // src/lib/auth/user-store.ts
 // In-memory user store used when DATABASE_URL is not configured.
 // Pinned to globalThis so route handlers share one process-wide store in dev.
-import { isTestLoginEnabled, listSeededTestUsersForStore } from './test-accounts'
+import { listSeededTestUsersForStore } from './test-accounts'
 
 export interface InMemoryUser {
   id: string
@@ -43,7 +43,7 @@ export function generateReferralCode(seed?: string): string {
 function ensureSeededUsers(): void {
   if (globalForUsers.__ttUserStoreSeeded) return
   globalForUsers.__ttUserStoreSeeded = true
-  if (!isTestLoginEnabled()) return
+  if (process.env.NODE_ENV === 'production') return
 
   const now = new Date()
   for (const acc of listSeededTestUsersForStore()) {

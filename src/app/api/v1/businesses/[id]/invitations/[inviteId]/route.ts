@@ -23,6 +23,21 @@ export async function PATCH(
     actorUserId: session.id,
   })
   if (result.error || !result.invitation) {
+    if (result.isEscalationAttempt) {
+      await dispatchDomainEvent({
+        businessId: params.id,
+        actorUserId: session.id,
+        actorName: session.name ?? null,
+        actorPhone: session.phoneNumber,
+        actorRole: result.actorRole,
+        action: 'SECURITY_ROLE_ESCALATION_DENIED',
+        entityType: 'INVITATION',
+        entityId: params.inviteId,
+        summaryFa: 'رد تلاش غیرمجاز برای ارسال مجدد دعوت‌نامه',
+        metadata: { inviteId: params.inviteId },
+        ipAddress: extractRequestIp(req),
+      })
+    }
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
   }
 

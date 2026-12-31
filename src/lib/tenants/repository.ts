@@ -190,6 +190,7 @@ export async function listBusinessesForUser(
       const member = Array.from(state.members.values()).find(
         (m) => m.businessId === id && m.userId === userId && m.isActive,
       )
+      if (!member && b.ownerId !== userId) continue
       const myRole: BusinessMemberRoleValue = member?.role ?? 'OWNER'
       const branch = member?.branchId ? state.branches.get(member.branchId) ?? null : null
       result.push({
@@ -216,10 +217,12 @@ export async function listBusinessesForUser(
     orderBy: { createdAt: 'desc' },
   })
 
-  return rows.map((r) => {
-    const mem = r.members[0]
-    const myRole = (mem?.role as BusinessMemberRoleValue) || 'OWNER'
-    return {
+  return rows
+    .filter((r) => Boolean(r.members[0]) || r.ownerId === userId)
+    .map((r) => {
+      const mem = r.members[0]
+      const myRole = (mem?.role as BusinessMemberRoleValue) || 'OWNER'
+      return {
       id: r.id,
       ownerId: r.ownerId,
       name: r.name,
@@ -1095,6 +1098,21 @@ export async function updateStaffMemberInBusiness(
       ...deactivationMeta,
     }
     state.members.set(memberId, updated)
+    if (removesOwner) {
+      const biz = state.businesses.get(businessId)
+      if (biz && biz.ownerId === existing.userId) {
+        const replacementOwner = Array.from(state.members.values()).find(
+          (m) =>
+            m.businessId === businessId &&
+            m.role === 'OWNER' &&
+            m.isActive &&
+            m.userId !== existing.userId,
+        )
+        if (replacementOwner) {
+          state.businesses.set(businessId, { ...biz, ownerId: replacementOwner.userId })
+        }
+      }
+    }
     return { member: updated, previousMember: existing, actorRole: actor.role }
   }
 

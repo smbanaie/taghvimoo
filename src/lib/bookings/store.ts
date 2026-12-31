@@ -89,6 +89,22 @@ export async function withBookingSlotLock<T>(
   }
 }
 
+function isPostgresUrl(): boolean {
+  const url = process.env.DATABASE_URL?.trim().toLowerCase() ?? ''
+  return url.startsWith('postgres://') || url.startsWith('postgresql://')
+}
+
+export async function acquirePgSlotAdvisoryLock(
+  tx: { $executeRawUnsafe: (query: string, ...values: unknown[]) => Promise<unknown> },
+  lockKey: string,
+): Promise<void> {
+  if (!isPostgresUrl()) return
+  await tx.$executeRawUnsafe(
+    'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+    lockKey,
+  )
+}
+
 export function isBookingBlockingStatus(status: string): boolean {
   const s = status.toLowerCase()
   return s !== 'cancelled' && s !== 'rejected'

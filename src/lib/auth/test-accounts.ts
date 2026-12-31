@@ -245,9 +245,18 @@ const HASHED_ENTRIES: StoredAccountEntry[] = RAW_TEST_ACCOUNTS.map((def) => {
 })
 
 export function isTestLoginEnabled(): boolean {
-  if (process.env.ENABLE_TEST_LOGIN === 'false') return false
-  if (process.env.ENABLE_TEST_LOGIN === 'true') return true
-  return process.env.NODE_ENV !== 'production'
+  if (process.env.NODE_ENV === 'production') {
+    if (
+      process.env.ENABLE_TEST_LOGIN === 'true' ||
+      process.env.ALLOW_TEST_ACCOUNTS === '1'
+    ) {
+      console.error(
+        '[SECURITY] Test login flags are ignored in production mode.',
+      )
+    }
+    return false
+  }
+  return process.env.ALLOW_TEST_ACCOUNTS === '1'
 }
 
 export function normalizeLoginIdentifierToPhone(identifier: string): string | null {
@@ -269,7 +278,7 @@ export function listSeededTestUsersForStore(): TestAccountDefinition[] {
 }
 
 export function listPublicTestAccountsForUi(): Array<
-  Omit<TestAccountDefinition, 'id' | 'platformRole'> & {
+  Omit<TestAccountDefinition, 'id' | 'platformRole' | 'password'> & {
     id: string
     roleBadge: 'ادمین کل' | 'کسب‌وکار' | 'کاربر'
   }
@@ -292,7 +301,6 @@ export function listPublicTestAccountsForUi(): Array<
     businessName: acc.businessName,
     businessSlug: acc.businessSlug,
     defaultRedirect: acc.defaultRedirect,
-    password: acc.password,
   }))
 }
 

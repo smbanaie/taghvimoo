@@ -67,6 +67,37 @@ export async function POST(
     return NextResponse.json({ error: 'برای دسترسی باید وارد شوید.' }, { status: 401 })
   }
 
+  const ownerMember = await requireBusinessRole(params.id, session.id, ['OWNER'])
+  if (!ownerMember) {
+    const anyMember = await requireBusinessRole(params.id, session.id, [
+      'ADMIN',
+      'BRANCH_MANAGER',
+      'OPERATOR',
+      'STAFF',
+    ])
+    if (anyMember) {
+      await dispatchDomainEvent({
+        businessId: params.id,
+        actorUserId: session.id,
+        actorName: session.name ?? null,
+        actorPhone: session.phoneNumber,
+        actorRole: anyMember.role,
+        action: 'SECURITY_ROLE_ESCALATION_DENIED',
+        entityType: 'STAFF',
+        summaryFa: 'رد تلاش غیرمجاز برای افزودن مستقیم عضو (باید از مسیر دعوت‌نامه استفاده شود)',
+        metadata: { endpoint: 'legacy-staff-direct-add' },
+        ipAddress: extractRequestIp(req),
+      })
+    }
+    return NextResponse.json(
+      {
+        error:
+          'افزودن مستقیم پرسنل فقط برای مالک کسب‌وکار مجاز است. لطفاً از بخش دعوت‌نامه‌ها استفاده کنید.',
+      },
+      { status: 403 },
+    )
+  }
+
   const raw = await req.json().catch(() => null)
   const parsed = createStaffSchema.safeParse(raw)
   if (!parsed.success) {

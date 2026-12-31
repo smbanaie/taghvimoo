@@ -17,7 +17,6 @@ interface PublicTestAccount {
   businessName: string | null
   businessSlug: string | null
   defaultRedirect: string
-  password: string
 }
 
 type CategoryFilter = 'ALL' | 'ADMIN' | 'BUSINESS' | 'CUSTOMER'
@@ -140,13 +139,14 @@ export default function PhoneLoginPage() {
   )
 
   const handleQuickAccountClick = useCallback(
-    async (acc: PublicTestAccount) => {
+    (acc: PublicTestAccount) => {
       setIdentifier(acc.username)
-      setPassword(acc.password)
+      setPassword('')
       setActiveAccountId(acc.id)
-      await submitPasswordLogin(acc.username, acc.password, acc.defaultRedirect)
+      const pwInput = document.getElementById('test-password-input')
+      pwInput?.focus()
     },
-    [submitPasswordLogin],
+    [],
   )
 
   const handleSendOtp = useCallback(
@@ -308,7 +308,7 @@ export default function PhoneLoginPage() {
                     data-testid="password-secret-input"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Admin@1405"
+                    placeholder="••••••••"
                     dir="ltr"
                     className="field text-left font-mono text-xs sm:text-sm"
                     disabled={passwordLoading}
@@ -423,18 +423,6 @@ export default function PhoneLoginPage() {
                                 /
                               </span>
                               <span>{acc.displayPhone}</span>
-                              <span aria-hidden="true" className="text-slate-300">
-                                ·
-                              </span>
-                              <span>
-                                رمز:{' '}
-                                <code
-                                  dir="ltr"
-                                  className="font-mono font-semibold text-slate-800"
-                                >
-                                  {acc.password}
-                                </code>
-                              </span>
                             </div>
                           </div>
                         </div>

@@ -36,20 +36,40 @@ export function extractRequestIp(req?: Request | { headers: Headers } | null): s
   return realIp ? realIp.slice(0, 64) : null
 }
 
+const SENSITIVE_META_KEY_RE = /secret|token|password|otp|answer/i
+
+function sanitizeValue(v: unknown, depth: number): unknown {
+  if (v === undefined || v === null) return v === undefined ? undefined : null
+  if (typeof v === 'string') return v.slice(0, 300)
+  if (typeof v === 'number' || typeof v === 'boolean') return v
+  if (depth >= 3) return '[truncated]'
+  if (Array.isArray(v)) {
+    return v
+      .slice(0, 20)
+      .map((item) => sanitizeValue(item, depth + 1))
+      .filter((item) => item !== undefined)
+  }
+  if (typeof v === 'object') {
+    const nested: Record<string, unknown> = {}
+    for (const [nk, nv] of Object.entries(v as Record<string, unknown>)) {
+      if (nv === undefined || SENSITIVE_META_KEY_RE.test(nk)) continue
+      const clean = sanitizeValue(nv, depth + 1)
+      if (clean !== undefined) nested[nk] = clean
+    }
+    return nested
+  }
+  return undefined
+}
+
 function sanitizeMetadata(meta?: Record<string, unknown> | null): Record<string, unknown> | null {
   if (!meta) return null
   const out: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(meta)) {
     if (v === undefined) continue
     // Never log secrets, tokens, passwords, or private intake payloads
-    if (/secret|token|password|otp|answer/i.test(k)) continue
-    if (typeof v === 'string') {
-      out[k] = v.slice(0, 300)
-    } else if (typeof v === 'number' || typeof v === 'boolean' || v === null) {
-      out[k] = v
-    } else if (Array.isArray(v)) {
-      out[k] = v.slice(0, 20)
-    }
+    if (SENSITIVE_META_KEY_RE.test(k)) continue
+    const clean = sanitizeValue(v, 0)
+    if (clean !== undefined) out[k] = clean
   }
   return Object.keys(out).length > 0 ? out : null
 }
@@ -207,8 +227,10 @@ export async function listBusinessAuditLogs(params: {
     }
   }
 
+  const isPrivileged = member.role === 'OWNER' || member.role === 'ADMIN'
   const where: Prisma.BusinessAuditLogWhereInput = {
     businessId: params.businessId,
+    ...(member.role === 'STAFF' ? { actorUserId: member.userId } : {}),
     ...(params.entityType ? { entityType: params.entityType } : {}),
     ...(params.action ? { action: params.action } : {}),
     ...(params.fromDate || params.toDate
@@ -231,12 +253,11 @@ export async function listBusinessAuditLogs(params: {
       : {}),
   }
 
-  const isPrivileged = member.role === 'OWNER' || member.role === 'ADMIN'
   const [rows, rawTotalCount] = await Promise.all([
     prisma.businessAuditLog.findMany({
       where,
       orderBy: { createdAt: 'desc' },
-      take: isPrivileged ? limit : Math.min(limit * 3, 500),
+      take: isPrivileged || member.role === 'STAFF' ? limit : Math.min(limit * 3, 500),
     }),
     prisma.businessAuditLog.count({ where }),
   ])
@@ -264,7 +285,7 @@ export async function listBusinessAuditLogs(params: {
 
   return {
     logs: mapped.slice(0, limit),
-    totalCount: isPrivileged ? rawTotalCount : mapped.length,
+    totalCount: isPrivileged || member.role === 'STAFF' ? rawTotalCount : mapped.length,
     myRole: member.role,
   }
 }

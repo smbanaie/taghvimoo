@@ -54,6 +54,9 @@ export function rateLimit(
   }
 }
 
+const RATE_LIMIT_LUA =
+  "local c = redis.call('INCR', KEYS[1]); if c == 1 or redis.call('PTTL', KEYS[1]) < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]); end; return {c, redis.call('PTTL', KEYS[1])}"
+
 export async function rateLimitAsync(
   key: string,
   options?: { windowMs?: number; max?: number },
@@ -70,27 +73,27 @@ export async function rateLimitAsync(
   const now = Date.now()
   const redisKey = `tt:rl:${key}`
 
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 1500)
+
   try {
-    const res = await fetch(`${redisUrl.replace(/\/+$/, '')}/pipeline`, {
+    const res = await fetch(redisUrl.replace(/\/+$/, ''), {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${redisToken}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify([
-        ['INCR', redisKey],
-        ['PEXPIRE', redisKey, String(windowMs), 'NX'],
-        ['PTTL', redisKey],
-      ]),
+      body: JSON.stringify(['EVAL', RATE_LIMIT_LUA, '1', redisKey, String(windowMs)]),
+      signal: controller.signal,
     })
 
     if (!res.ok) {
       return rateLimit(key, options)
     }
 
-    const data = (await res.json()) as Array<{ result?: number }>
-    const count = Number(data?.[0]?.result ?? 1)
-    const pttl = Math.max(1000, Number(data?.[2]?.result ?? windowMs))
+    const data = (await res.json()) as { result?: [number, number] }
+    const count = Number(data?.result?.[0] ?? 1)
+    const pttl = Math.max(1000, Number(data?.result?.[1] ?? windowMs))
 
     return {
       allowed: count <= max,
@@ -100,6 +103,8 @@ export async function rateLimitAsync(
     }
   } catch {
     return rateLimit(key, options)
+  } finally {
+    clearTimeout(timer)
   }
 }
 

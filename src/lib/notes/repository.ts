@@ -81,7 +81,9 @@ function canEditNote(
   note: { visibility: NoteVisibilityValue; authorMemberId: string },
   member: BusinessMemberRecord,
 ): boolean {
-  if (member.role === 'OPERATOR') return note.visibility === 'BUSINESS_STAFF'
+  if (member.role === 'OPERATOR') {
+    return note.visibility === 'BUSINESS_STAFF' && note.authorMemberId === member.id
+  }
   if (note.authorMemberId === member.id) return true
   return note.visibility === 'BUSINESS_STAFF' && ADMIN_ROLES.has(member.role)
 }

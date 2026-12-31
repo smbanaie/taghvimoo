@@ -221,6 +221,7 @@ export function isBranchScopedMember(
   member: Pick<BusinessMemberRecord, 'role' | 'branchId'>,
 ): boolean {
   if (member.role === 'OWNER' || member.role === 'ADMIN') return false
+  if (member.role === 'BRANCH_MANAGER' || member.role === 'OPERATOR') return true
   return Boolean(member.branchId)
 }
 
@@ -231,6 +232,9 @@ export function resolveEffectiveBranchScope(
   const cleanRequested = requestedBranchId?.trim() || null
   if (!isBranchScopedMember(member)) {
     return { allowed: true, branchId: cleanRequested }
+  }
+  if (!member.branchId) {
+    return { allowed: false, branchId: null }
   }
   if (cleanRequested && cleanRequested !== member.branchId) {
     return { allowed: false, branchId: member.branchId }
@@ -258,8 +262,22 @@ export function canActorGrantRole(params: {
     }
   }
 
+  const cleanTargetBranch = params.targetBranchId?.trim() || null
+
+  if (params.targetRole === 'BRANCH_MANAGER' && !cleanTargetBranch) {
+    return {
+      allowed: false,
+      reason: 'برای تخصیص نقش مدیر شعبه، انتخاب شعبهٔ مشخص الزامی است.',
+    }
+  }
+
   if (isBranchScopedMember(params.actor)) {
-    const cleanTargetBranch = params.targetBranchId?.trim() || null
+    if (!params.actor.branchId) {
+      return {
+        allowed: false,
+        reason: 'حساب مدیریتی شما به هیچ شعبه‌ای متصل نیست و مجاز به افزودن عضو نمی‌باشد.',
+      }
+    }
     if (cleanTargetBranch !== params.actor.branchId) {
       return {
         allowed: false,
@@ -468,6 +486,13 @@ export function canViewAuditEventForMember(
   },
 ): boolean {
   if (hasCapability(member.role, 'audit.view_admin')) return true
+  if (
+    member.role === 'BRANCH_MANAGER' &&
+    event.entityType === 'INVITATION' &&
+    event.actorUserId === member.userId
+  ) {
+    return true
+  }
   if (
     GOVERNANCE_AUDIT_ACTIONS.has(event.action) ||
     GOVERNANCE_AUDIT_ENTITY_TYPES.has(event.entityType)

@@ -373,6 +373,7 @@ export async function resendBusinessInvitation(params: {
   invitation?: BusinessInvitationRecord
   inviteToken?: string
   actorRole?: BusinessMemberRoleValue
+  isEscalationAttempt?: boolean
   error?: string
   status?: number
 }> {
@@ -394,15 +395,45 @@ export async function resendBusinessInvitation(params: {
       return { error: 'دعوت‌نامه یافت نشد.', status: 404 }
     }
     if (isBranchScopedMember(actor) && inv.branchId !== actor.branchId) {
-      return { error: 'دسترسی غیرمجاز به دعوت‌نامهٔ شعبهٔ دیگر.', status: 403 }
+      return {
+        error: 'دسترسی غیرمجاز به دعوت‌نامهٔ شعبهٔ دیگر.',
+        status: 403,
+        actorRole: actor.role,
+        isEscalationAttempt: true,
+      }
+    }
+    const grant = canActorGrantRole({
+      actor,
+      targetRole: inv.role,
+      targetBranchId: inv.branchId,
+    })
+    if (!grant.allowed) {
+      return {
+        error: grant.reason || 'شما مجوز ارسال مجدد این دعوت‌نامه را ندارید.',
+        status: 403,
+        actorRole: actor.role,
+        isEscalationAttempt: true,
+      }
     }
     if (inv.status === 'ACCEPTED') {
       return { error: 'این دعوت‌نامه قبلاً پذیرفته شده است.', status: 409 }
+    }
+    const alreadyActive = Array.from(state.members.values()).some(
+      (m) =>
+        m.businessId === params.businessId &&
+        m.isActive &&
+        m.phoneNumber &&
+        normalizeIranianPhone(m.phoneNumber) === inv.phoneNumber,
+    )
+    if (alreadyActive) {
+      return { error: 'این کاربر هم‌اکنون عضو فعال کسب‌وکار است.', status: 409 }
     }
     const updated: BusinessInvitationRecord = {
       ...inv,
       status: 'PENDING',
       expiresAt: nextExpiry,
+      acceptedByUserId: null,
+      acceptedAt: null,
       revokedAt: null,
       updatedAt: now,
     }
@@ -415,10 +446,43 @@ export async function resendBusinessInvitation(params: {
   })
   if (!existing) return { error: 'دعوت‌نامه یافت نشد.', status: 404 }
   if (isBranchScopedMember(actor) && existing.branchId !== actor.branchId) {
-    return { error: 'دسترسی غیرمجاز به دعوت‌نامهٔ شعبهٔ دیگر.', status: 403 }
+    return {
+      error: 'دسترسی غیرمجاز به دعوت‌نامهٔ شعبهٔ دیگر.',
+      status: 403,
+      actorRole: actor.role,
+      isEscalationAttempt: true,
+    }
+  }
+  const grant = canActorGrantRole({
+    actor,
+    targetRole: existing.role as BusinessMemberRoleValue,
+    targetBranchId: existing.branchId,
+  })
+  if (!grant.allowed) {
+    return {
+      error: grant.reason || 'شما مجوز ارسال مجدد این دعوت‌نامه را ندارید.',
+      status: 403,
+      actorRole: actor.role,
+      isEscalationAttempt: true,
+    }
   }
   if (existing.status === 'ACCEPTED') {
     return { error: 'این دعوت‌نامه قبلاً پذیرفته شده است.', status: 409 }
+  }
+  const existingUser = await prisma.user.findUnique({
+    where: { phoneNumber: existing.phoneNumber },
+    select: { id: true },
+  })
+  if (existingUser) {
+    const activeMember = await prisma.businessMember.findUnique({
+      where: {
+        businessId_userId: { businessId: params.businessId, userId: existingUser.id },
+      },
+      select: { isActive: true },
+    })
+    if (activeMember?.isActive) {
+      return { error: 'این کاربر هم‌اکنون عضو فعال کسب‌وکار است.', status: 409 }
+    }
   }
 
   const updated = await prisma.businessInvitation.update({
@@ -427,6 +491,8 @@ export async function resendBusinessInvitation(params: {
       tokenHash,
       status: 'PENDING',
       expiresAt: nextExpiry,
+      acceptedByUserId: null,
+      acceptedAt: null,
       revokedAt: null,
     },
     include: {
@@ -591,9 +657,20 @@ export async function respondToInvitation(params: {
       return { invitation: updated }
     }
 
+    const bizCheck = await getBusinessById(inv.businessId)
+    if (!bizCheck || bizCheck.status !== 'ACTIVE') {
+      return { error: 'این کسب‌وکار فعال نیست و پذیرش دعوت‌نامه امکان‌پذیر نیست.', status: 409 }
+    }
+
     const existingMem = Array.from(state.members.values()).find(
       (m) => m.businessId === inv.businessId && m.userId === params.userId,
     )
+    if (existingMem && (existingMem.isActive || existingMem.role === 'OWNER')) {
+      return {
+        error: 'شما هم‌اکنون عضو فعال این کسب‌وکار هستید و امکان بازنویسی نقش از طریق دعوت‌نامه وجود ندارد.',
+        status: 409,
+      }
+    }
     let member: BusinessMemberRecord
     if (existingMem) {
       member = {
@@ -655,148 +732,174 @@ export async function respondToInvitation(params: {
     return { invitation: updated, member }
   }
 
-  return prisma.$transaction(async (tx) => {
-    const inv = await tx.businessInvitation.findUnique({
-      where: { id: params.inviteId },
-      include: { business: { select: { name: true } }, branch: { select: { name: true } } },
-    })
-    if (!inv) return { error: 'دعوت‌نامه یافت نشد.', status: 404 }
-    if (inv.phoneNumber !== normalizedPhone) {
-      return { error: 'این دعوت‌نامه برای شماره همراه شما صادر نشده است.', status: 403 }
-    }
-    if (inv.status !== 'PENDING') {
-      return { error: 'این دعوت‌نامه دیگر فعال نیست.', status: 409 }
-    }
-    if (inv.expiresAt <= now) {
-      await tx.businessInvitation.update({
-        where: { id: inv.id },
-        data: { status: 'EXPIRED' },
-      })
-      return { error: 'مهلت این دعوت‌نامه به پایان رسیده است.', status: 410 }
-    }
-
-    if (params.decision === 'DECLINE') {
-      const declined = await tx.businessInvitation.update({
-        where: { id: inv.id },
-        data: { status: 'DECLINED' },
-      })
-      return {
-        invitation: {
-          id: declined.id,
-          businessId: declined.businessId,
-          businessName: inv.business.name,
-          branchId: declined.branchId,
-          branchName: inv.branch?.name ?? null,
-          phoneNumber: declined.phoneNumber,
-          displayName: declined.displayName,
-          specialtyTitle: declined.specialtyTitle || '',
-          role: declined.role as BusinessMemberRoleValue,
-          isBookable: declined.isBookable,
-          status: 'DECLINED' as const,
-          invitedByMemberId: declined.invitedByMemberId,
-          acceptedByUserId: declined.acceptedByUserId,
-          expiresAt: declined.expiresAt,
-          acceptedAt: declined.acceptedAt,
-          revokedAt: declined.revokedAt,
-          createdAt: declined.createdAt,
-          updatedAt: declined.updatedAt,
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const inv = await tx.businessInvitation.findUnique({
+        where: { id: params.inviteId },
+        include: {
+          business: { select: { name: true, status: true } },
+          branch: { select: { name: true } },
         },
+      })
+      if (!inv) return { error: 'دعوت‌نامه یافت نشد.', status: 404 }
+      if (inv.phoneNumber !== normalizedPhone) {
+        return { error: 'این دعوت‌نامه برای شماره همراه شما صادر نشده است.', status: 403 }
       }
-    }
-
-    const existingMember = await tx.businessMember.findUnique({
-      where: { businessId_userId: { businessId: inv.businessId, userId: params.userId } },
-    })
-
-    const memberRow = existingMember
-      ? await tx.businessMember.update({
-          where: { id: existingMember.id },
-          data: {
-            branchId: inv.branchId,
-            role: inv.role,
-            displayName: inv.displayName || params.userName || existingMember.displayName,
-            specialtyTitle: inv.specialtyTitle || existingMember.specialtyTitle,
-            isBookable: inv.isBookable,
-            isActive: true,
-            deactivatedAt: null,
-            deactivatedByMemberId: null,
-          },
+      if (inv.status !== 'PENDING') {
+        return { error: 'این دعوت‌نامه دیگر فعال نیست.', status: 409 }
+      }
+      if (inv.expiresAt <= now) {
+        await tx.businessInvitation.updateMany({
+          where: { id: inv.id, status: 'PENDING' },
+          data: { status: 'EXPIRED' },
         })
-      : await tx.businessMember.create({
-          data: {
+        return { error: 'مهلت این دعوت‌نامه به پایان رسیده است.', status: 410 }
+      }
+
+      if (params.decision === 'DECLINE') {
+        const claimDecline = await tx.businessInvitation.updateMany({
+          where: { id: inv.id, status: 'PENDING', expiresAt: { gt: now } },
+          data: { status: 'DECLINED' },
+        })
+        if (claimDecline.count === 0) {
+          return { error: 'این دعوت‌نامه هم‌زمان تغییر وضعیت داده است.', status: 409 }
+        }
+        return {
+          invitation: {
+            id: inv.id,
+            businessId: inv.businessId,
+            businessName: inv.business.name,
+            branchId: inv.branchId,
+            branchName: inv.branch?.name ?? null,
+            phoneNumber: inv.phoneNumber,
+            displayName: inv.displayName,
+            specialtyTitle: inv.specialtyTitle || '',
+            role: inv.role as BusinessMemberRoleValue,
+            isBookable: inv.isBookable,
+            status: 'DECLINED' as const,
+            invitedByMemberId: inv.invitedByMemberId,
+            acceptedByUserId: inv.acceptedByUserId,
+            expiresAt: inv.expiresAt,
+            acceptedAt: inv.acceptedAt,
+            revokedAt: inv.revokedAt,
+            createdAt: inv.createdAt,
+            updatedAt: now,
+          },
+        }
+      }
+
+      if (inv.business.status !== 'ACTIVE') {
+        return { error: 'این کسب‌وکار فعال نیست و پذیرش دعوت‌نامه امکان‌پذیر نیست.', status: 409 }
+      }
+
+      const claimAccept = await tx.businessInvitation.updateMany({
+        where: { id: inv.id, status: 'PENDING', expiresAt: { gt: now } },
+        data: {
+          status: 'ACCEPTED',
+          acceptedByUserId: params.userId,
+          acceptedAt: now,
+        },
+      })
+      if (claimAccept.count === 0) {
+        return { error: 'این دعوت‌نامه دیگر فعال نیست یا لغو شده است.', status: 409 }
+      }
+
+      const existingMember = await tx.businessMember.findUnique({
+        where: { businessId_userId: { businessId: inv.businessId, userId: params.userId } },
+      })
+      if (existingMember && (existingMember.isActive || existingMember.role === 'OWNER')) {
+        throw new Error('ACTIVE_MEMBER_CONFLICT')
+      }
+
+      const memberRow = existingMember
+        ? await tx.businessMember.update({
+            where: { id: existingMember.id },
+            data: {
+              branchId: inv.branchId,
+              role: inv.role,
+              displayName: inv.displayName || params.userName || existingMember.displayName,
+              specialtyTitle: inv.specialtyTitle || existingMember.specialtyTitle,
+              isBookable: inv.isBookable,
+              isActive: true,
+              deactivatedAt: null,
+              deactivatedByMemberId: null,
+            },
+          })
+        : await tx.businessMember.create({
+            data: {
+              businessId: inv.businessId,
+              branchId: inv.branchId,
+              userId: params.userId,
+              role: inv.role,
+              displayName: params.userName || inv.displayName,
+              specialtyTitle: inv.specialtyTitle,
+              isBookable: inv.isBookable,
+              isActive: true,
+            },
+          })
+
+      if (!existingMember && memberRow.isBookable) {
+        await tx.availability.createMany({
+          data: [0, 1, 2, 3, 4, 5].map((wd) => ({
+            userId: params.userId,
             businessId: inv.businessId,
             branchId: inv.branchId,
-            userId: params.userId,
-            role: inv.role,
-            displayName: params.userName || inv.displayName,
-            specialtyTitle: inv.specialtyTitle,
-            isBookable: inv.isBookable,
+            memberId: memberRow.id,
+            weekday: wd,
+            startTime: '09:00',
+            endTime: '18:00',
             isActive: true,
-          },
+          })),
         })
+      }
 
-    if (!existingMember && memberRow.isBookable) {
-      await tx.availability.createMany({
-        data: [0, 1, 2, 3, 4, 5].map((wd) => ({
-          userId: params.userId,
+      return {
+        member: {
+          id: memberRow.id,
+          businessId: memberRow.businessId,
+          branchId: memberRow.branchId,
+          userId: memberRow.userId,
+          phoneNumber: normalizedPhone,
+          role: memberRow.role as BusinessMemberRoleValue,
+          displayName: memberRow.displayName,
+          specialtyTitle: memberRow.specialtyTitle || '',
+          bio: memberRow.bio || '',
+          avatarUrl: memberRow.avatarUrl,
+          isBookable: memberRow.isBookable,
+          isActive: memberRow.isActive,
+          deactivatedAt: memberRow.deactivatedAt,
+          deactivatedByMemberId: memberRow.deactivatedByMemberId,
+          createdAt: memberRow.createdAt,
+        },
+        invitation: {
+          id: inv.id,
           businessId: inv.businessId,
+          businessName: inv.business.name,
           branchId: inv.branchId,
-          memberId: memberRow.id,
-          weekday: wd,
-          startTime: '09:00',
-          endTime: '18:00',
-          isActive: true,
-        })),
-      })
-    }
-
-    const accepted = await tx.businessInvitation.update({
-      where: { id: inv.id },
-      data: {
-        status: 'ACCEPTED',
-        acceptedByUserId: params.userId,
-        acceptedAt: now,
-      },
+          branchName: inv.branch?.name ?? null,
+          phoneNumber: inv.phoneNumber,
+          displayName: inv.displayName,
+          specialtyTitle: inv.specialtyTitle || '',
+          role: inv.role as BusinessMemberRoleValue,
+          isBookable: inv.isBookable,
+          status: 'ACCEPTED' as const,
+          invitedByMemberId: inv.invitedByMemberId,
+          acceptedByUserId: params.userId,
+          expiresAt: inv.expiresAt,
+          acceptedAt: now,
+          revokedAt: inv.revokedAt,
+          createdAt: inv.createdAt,
+          updatedAt: now,
+        },
+      }
     })
-
-    return {
-      member: {
-        id: memberRow.id,
-        businessId: memberRow.businessId,
-        branchId: memberRow.branchId,
-        userId: memberRow.userId,
-        phoneNumber: normalizedPhone,
-        role: memberRow.role as BusinessMemberRoleValue,
-        displayName: memberRow.displayName,
-        specialtyTitle: memberRow.specialtyTitle || '',
-        bio: memberRow.bio || '',
-        avatarUrl: memberRow.avatarUrl,
-        isBookable: memberRow.isBookable,
-        isActive: memberRow.isActive,
-        deactivatedAt: memberRow.deactivatedAt,
-        deactivatedByMemberId: memberRow.deactivatedByMemberId,
-        createdAt: memberRow.createdAt,
-      },
-      invitation: {
-        id: accepted.id,
-        businessId: accepted.businessId,
-        businessName: inv.business.name,
-        branchId: accepted.branchId,
-        branchName: inv.branch?.name ?? null,
-        phoneNumber: accepted.phoneNumber,
-        displayName: accepted.displayName,
-        specialtyTitle: accepted.specialtyTitle || '',
-        role: accepted.role as BusinessMemberRoleValue,
-        isBookable: accepted.isBookable,
-        status: 'ACCEPTED' as const,
-        invitedByMemberId: accepted.invitedByMemberId,
-        acceptedByUserId: accepted.acceptedByUserId,
-        expiresAt: accepted.expiresAt,
-        acceptedAt: accepted.acceptedAt,
-        revokedAt: accepted.revokedAt,
-        createdAt: accepted.createdAt,
-        updatedAt: accepted.updatedAt,
-      },
+  } catch (err) {
+    if (err instanceof Error && err.message === 'ACTIVE_MEMBER_CONFLICT') {
+      return {
+        error: 'شما هم‌اکنون عضو فعال این کسب‌وکار هستید و امکان بازنویسی نقش از طریق دعوت‌نامه وجود ندارد.',
+        status: 409,
+      }
     }
-  })
+    throw err
+  }
 }

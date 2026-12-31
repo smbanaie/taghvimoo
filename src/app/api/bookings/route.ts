@@ -10,6 +10,7 @@ import { isDatabaseReady } from '@/lib/auth/session-helpers'
 import { getSessionFromRequest } from '@/lib/auth/session'
 import { formatJalali, normalizeDigits, toJalaliDisplay } from '@/lib/jalali/adapter'
 import {
+  acquirePgSlotAdvisoryLock,
   addBooking,
   hasOverlap,
   isBookingBlockingStatus,
@@ -672,6 +673,7 @@ export async function POST(req: NextRequest) {
 
       if (dbReady) {
         const conflictInTx = await prisma.$transaction(async (tx) => {
+          await acquirePgSlotAdvisoryLock(tx, slotLockKey)
           if (assignedStaffId && eventType.capacity <= 1) {
             const clash = await tx.booking.findFirst({
               where: {
@@ -827,16 +829,18 @@ export async function POST(req: NextRequest) {
 
     const phone = normalizeDigits(attendeePhone).replace(/^0/, '+98 ').replace(/\s/g, '')
     // Outbox only: the dispatcher delivers the SMS after the response is sent.
-    await notifyBookingConfirmed({
-      bookingId: id,
-      businessId: eventType.businessId ?? null,
-      customerUserId: session?.id ?? null,
-      customerPhone: phone,
-      customerName: attendeeName,
-      eventTitle: titleFa,
-      jalaliDate,
-      timeLabel: timeLabel(start),
-    })
+    if (booking.status === 'confirmed') {
+      await notifyBookingConfirmed({
+        bookingId: id,
+        businessId: eventType.businessId ?? null,
+        customerUserId: session?.id ?? null,
+        customerPhone: phone,
+        customerName: attendeeName,
+        eventTitle: titleFa,
+        jalaliDate,
+        timeLabel: timeLabel(start),
+      })
+    }
     await notifyOwnerNewBooking({
       bookingId: id,
       businessId: eventType.businessId ?? null,

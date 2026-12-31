@@ -164,6 +164,19 @@ test.describe('Phase P5 — Multi-Business, Multi-Admin, Operator RBAC & Verifie
         { data: { role: 'STAFF' } },
       )
       expect(badOwnerEdit.status()).toBe(403)
+
+      // Co-admin (non-OWNER) CANNOT use legacy direct-add POST /staff endpoint (H8)
+      const legacyBypass = await coAdminPage.request.post(
+        `/api/v1/businesses/${business.id}/staff`,
+        {
+          data: {
+            displayName: 'تلاش دور زدن دعوت‌نامه',
+            phoneNumber: uniquePhone('p5byp'),
+            role: 'STAFF',
+          },
+        },
+      )
+      expect(legacyBypass.status()).toBe(403)
     } finally {
       await coAdminCtx.close()
     }
@@ -192,6 +205,41 @@ test.describe('Phase P5 — Multi-Business, Multi-Admin, Operator RBAC & Verifie
         },
       )
       expect(escalateInvite.status()).toBe(403)
+
+      // Branch manager CANNOT resend an ADMIN invitation (H6)
+      const pendingAdmForResend = await page.request.post(
+        `/api/v1/businesses/${business.id}/invitations`,
+        {
+          data: {
+            phoneNumber: uniquePhone('p5rsd'),
+            displayName: 'ادمین در انتظار',
+            role: 'ADMIN',
+            branchId: null,
+            isBookable: false,
+          },
+        },
+      )
+      expect(pendingAdmForResend.status()).toBe(201)
+      const { invitation: pendingAdmInv } = await pendingAdmForResend.json()
+      const badResend = await mgrPage.request.patch(
+        `/api/v1/businesses/${business.id}/invitations/${pendingAdmInv.id}`,
+      )
+      expect(badResend.status()).toBe(403)
+
+      // Owner cannot create BRANCH_MANAGER without a branchId (H7)
+      const mgrNoBranch = await page.request.post(
+        `/api/v1/businesses/${business.id}/invitations`,
+        {
+          data: {
+            phoneNumber: uniquePhone('p5nbr'),
+            displayName: 'مدیر شعبه بدون شعبه',
+            role: 'BRANCH_MANAGER',
+            branchId: null,
+            isBookable: false,
+          },
+        },
+      )
+      expect([400, 403]).toContain(mgrNoBranch.status())
     } finally {
       await mgrCtx.close()
     }
@@ -424,6 +472,27 @@ test.describe('Phase P5 — Multi-Business, Multi-Admin, Operator RBAC & Verifie
         },
       })
       expect(opSharedNote.status()).toBe(201)
+
+      // DENIED: Operator cannot edit or delete another member's BUSINESS_STAFF note (M1)
+      const ownerSharedNoteRes = await page.request.post('/api/v1/notes', {
+        data: {
+          businessId: business.id,
+          clientKey: clients[0].key,
+          title: 'یادداشت پزشک برای پرسنل',
+          content: 'محتوای فقط قابل ویرایش توسط پزشک یا مدیر',
+          visibility: 'BUSINESS_STAFF',
+        },
+      })
+      expect(ownerSharedNoteRes.status()).toBe(201)
+      const { note: ownerSharedNote } = await ownerSharedNoteRes.json()
+      const opEditOtherNote = await opPage.request.patch(`/api/v1/notes/${ownerSharedNote.id}`, {
+        data: { businessId: business.id, content: 'تغییر غیرمجاز اپراتور' },
+      })
+      expect(opEditOtherNote.status()).toBe(403)
+      const opDeleteOtherNote = await opPage.request.delete(
+        `/api/v1/notes/${ownerSharedNote.id}?businessId=${business.id}`,
+      )
+      expect(opDeleteOtherNote.status()).toBe(403)
 
       // Owner deactivates OPERATOR -> immediate access revocation
       const deactivateRes = await page.request.patch(

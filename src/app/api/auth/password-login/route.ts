@@ -18,6 +18,7 @@ import {
   isTestLoginEnabled,
   verifyTestAccountCredentials,
 } from '@/lib/auth/test-accounts'
+import { getClientIp, rateLimitAsync } from '@/lib/security/rate-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -45,6 +46,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message || 'اطلاعات ورود نامعتبر است.' },
         { status: 400 },
+      )
+    }
+
+    const ip = getClientIp(req)
+    const rl = await rateLimitAsync(
+      `pwlogin:${ip}:${parsed.data.identifier.toLowerCase()}`,
+      { windowMs: 60 * 1000, max: 20 },
+    )
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: 'تعداد تلاش‌های ورود بیش از حد مجاز است.' },
+        { status: 429 },
       )
     }
 
@@ -88,7 +101,6 @@ export async function POST(req: NextRequest) {
         update: {
           name: verified.name,
           phoneVerified: true,
-          platformRole: targetRole,
         },
       })
       user = {
