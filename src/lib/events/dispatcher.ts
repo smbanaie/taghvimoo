@@ -16,6 +16,7 @@ import type {
 
 export interface DispatchDomainEventInput {
   businessId: string | null | undefined
+  branchId?: string | null
   actorUserId?: string | null
   actorName?: string | null
   actorPhone?: string | null

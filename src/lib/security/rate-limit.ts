@@ -88,6 +88,7 @@ export async function rateLimitAsync(
     })
 
     if (!res.ok) {
+      warnRedisFallback(`http_${res.status}`)
       return rateLimit(key, options)
     }
 
@@ -101,17 +102,52 @@ export async function rateLimitAsync(
       resetAt: now + pttl,
       backend: 'redis',
     }
-  } catch {
+  } catch (err) {
+    warnRedisFallback(err instanceof Error ? err.name : 'network_error')
     return rateLimit(key, options)
   } finally {
     clearTimeout(timer)
   }
 }
 
+let lastRedisWarnAt = 0
+function warnRedisFallback(reason: string): void {
+  const now = Date.now()
+  if (now - lastRedisWarnAt > 60_000) {
+    lastRedisWarnAt = now
+    console.warn(`[rate-limit] Redis unavailable (${reason}); falling back to process memory.`)
+  }
+}
+
+const IPV4_RE = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/
+const IPV6_RE = /^[0-9a-fA-F:]{2,45}$/
+
+export function sanitizeIp(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim().replace(/^\[|\]$/g, '')
+  if (!trimmed || trimmed.length > 45) return null
+  if (IPV4_RE.test(trimmed)) return trimmed
+  if (trimmed.includes(':') && IPV6_RE.test(trimmed)) return trimmed.toLowerCase()
+  return null
+}
+
 export function getClientIp(req: Request): string {
+  const realIp = sanitizeIp(req.headers.get('x-real-ip'))
   const forwarded = req.headers.get('x-forwarded-for')
-  if (forwarded) return forwarded.split(',')[0].trim()
-  return 'unknown'
+  if (forwarded) {
+    const hops = forwarded
+      .split(',')
+      .map((h) => sanitizeIp(h))
+      .filter((h): h is string => Boolean(h))
+    if (hops.length > 0) {
+      const trustedHops = Math.max(0, Number.parseInt(process.env.TRUSTED_PROXY_HOPS || '0', 10) || 0)
+      if (trustedHops > 0 && hops.length >= trustedHops) {
+        return hops[hops.length - trustedHops]
+      }
+      return hops[0]
+    }
+  }
+  return realIp ?? 'unknown'
 }
 
 export function clearRateLimitStore(): void {

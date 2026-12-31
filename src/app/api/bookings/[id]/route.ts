@@ -7,16 +7,20 @@ import { isDatabaseReady } from '@/lib/auth/session-helpers'
 import { getSessionFromRequest } from '@/lib/auth/session'
 import { formatJalali, normalizeDigits, toJalaliDisplay } from '@/lib/jalali/adapter'
 import {
+  acquirePgBookingLocks,
+  buildBookingResourceLockKeys,
   getBookingByIdAnyHost,
   hasOverlap,
   updateBooking,
+  withBookingResourceLocks,
 } from '@/lib/bookings/store'
+import { validateBookingWindowAndAvailability } from '@/lib/scheduling/slots'
 import {
   notifyBookingCancelled,
   notifyBookingConfirmed,
   notifyBookingRescheduled,
 } from '@/lib/notifications/booking-events'
-import { isBranchScopedMember } from '@/lib/auth/capabilities'
+import { strictBranchMatch } from '@/lib/auth/capabilities'
 import { requireBusinessRole } from '@/lib/tenants/repository'
 import { refundMembershipCredit } from '@/lib/finance/repository'
 import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
@@ -54,14 +58,10 @@ async function canManageBooking(params: {
       ['OWNER', 'ADMIN', 'BRANCH_MANAGER', 'OPERATOR', 'STAFF'],
     )
     if (!member) return false
-    if (
-      isBranchScopedMember(member) &&
-      params.bookingBranchId &&
-      params.bookingBranchId !== member.branchId
-    ) {
+    if (!strictBranchMatch(member, params.bookingBranchId)) {
       return false
     }
-    if (member.role === 'STAFF' && params.bookingStaffMemberId) {
+    if (member.role === 'STAFF') {
       return params.bookingStaffMemberId === member.id
     }
     return true
@@ -137,49 +137,92 @@ export async function PATCH(
           return NextResponse.json({ error: 'نوبت یافت نشد.' }, { status: 404 })
         }
 
-        const durationMs =
-          existing.endTime.getTime() - existing.startTime.getTime() ||
-          (existing.eventType?.duration ?? 30) * 60000
-        const nextEnd = endTime
-          ? new Date(endTime)
-          : new Date(nextStart.getTime() + durationMs)
-
-        if (isNaN(nextEnd.getTime()) || nextEnd <= nextStart) {
-          return NextResponse.json(
-            { error: 'بازه زمانی جدید معتبر نیست.' },
-            { status: 400 },
-          )
+        const durationMinutes =
+          Math.round((existing.endTime.getTime() - existing.startTime.getTime()) / 60000) ||
+          existing.eventType?.duration ||
+          30
+        const serverEnd = new Date(nextStart.getTime() + durationMinutes * 60000)
+        if (endTime) {
+          const clientEnd = new Date(endTime)
+          if (
+            isNaN(clientEnd.getTime()) ||
+            Math.abs(clientEnd.getTime() - serverEnd.getTime()) > 60_000
+          ) {
+            return NextResponse.json(
+              { error: 'مدت زمان رزرو جدید با مدت خدمت مطابقت ندارد.' },
+              { status: 400 },
+            )
+          }
         }
 
-        const conflict = await prisma.booking.findFirst({
-          where: {
-            id: { not: params.id },
-            ...(existing.staffMemberId
-              ? { staffMemberId: existing.staffMemberId }
-              : { eventTypeId: existing.eventTypeId }),
-            status: { notIn: ['cancelled', 'rejected'] },
-            startTime: { lt: nextEnd },
-            endTime: { gt: nextStart },
-          },
-          select: { id: true },
+        const ownerRow = existing.userId
+          ? await prisma.user.findUnique({
+              where: { id: existing.userId },
+              select: { timezone: true },
+            })
+          : null
+
+        const avail = await validateBookingWindowAndAvailability({
+          hostId: existing.userId || session.id,
+          eventTypeId: existing.eventTypeId,
+          businessId: existing.businessId,
+          branchId: existing.branchId,
+          requestedStaffId: existing.staffMemberId,
+          start: nextStart,
+          durationMinutes,
+          skipLeadCheck: true,
+          timeZone: ownerRow?.timezone,
         })
-        if (conflict) {
+        if (!avail.ok) {
+          return NextResponse.json({ error: avail.error }, { status: avail.status })
+        }
+
+        const nextEnd = avail.end
+        const nextJalali = formatJalali(toJalaliDisplay(nextStart))
+        const lockKeys = buildBookingResourceLockKeys({
+          eventTypeId: existing.eventTypeId,
+          staffIds: [existing.staffMemberId],
+        })
+
+        const updatedRow = await withBookingResourceLocks(lockKeys, () =>
+          prisma.$transaction(async (tx) => {
+            await acquirePgBookingLocks(tx, {
+              eventTypeId: existing.eventTypeId,
+              staffIds: [existing.staffMemberId],
+            })
+
+            const conflict = await tx.booking.findFirst({
+              where: {
+                id: { not: params.id },
+                ...(existing.staffMemberId
+                  ? { staffMemberId: existing.staffMemberId }
+                  : { eventTypeId: existing.eventTypeId }),
+                status: { notIn: ['cancelled', 'rejected'] },
+                startTime: { lt: nextEnd },
+                endTime: { gt: nextStart },
+              },
+              select: { id: true },
+            })
+            if (conflict) return null
+
+            return tx.booking.update({
+              where: { id: params.id },
+              data: {
+                startTime: nextStart,
+                endTime: nextEnd,
+                jalaliDateFa: nextJalali,
+                status: 'confirmed',
+              },
+            })
+          }),
+        )
+
+        if (!updatedRow) {
           return NextResponse.json(
             { error: 'این زمان قبلاً رزرو شده است. لطفاً زمان دیگری انتخاب کنید.' },
             { status: 409 },
           )
         }
-
-        const nextJalali = formatJalali(toJalaliDisplay(nextStart))
-        const updatedRow = await prisma.booking.update({
-          where: { id: params.id },
-          data: {
-            startTime: nextStart,
-            endTime: nextEnd,
-            jalaliDateFa: nextJalali,
-            status: 'confirmed',
-          },
-        })
 
         const phone = normalizeDigits(existing.attendeePhone)
           .replace(/^0/, '+98 ')
@@ -242,46 +285,73 @@ export async function PATCH(
         return NextResponse.json({ error: 'نوبت یافت نشد.' }, { status: 404 })
       }
 
-      const durationMs = existing.endTime.getTime() - existing.startTime.getTime() || 30 * 60000
-      const nextEnd = endTime
-        ? new Date(endTime)
-        : new Date(nextStart.getTime() + durationMs)
-
-      if (isNaN(nextEnd.getTime()) || nextEnd <= nextStart) {
-        return NextResponse.json(
-          { error: 'بازه زمانی جدید معتبر نیست.' },
-          { status: 400 },
-        )
+      const durationMinutes =
+        Math.round((existing.endTime.getTime() - existing.startTime.getTime()) / 60000) || 30
+      const serverEnd = new Date(nextStart.getTime() + durationMinutes * 60000)
+      if (endTime) {
+        const clientEnd = new Date(endTime)
+        if (
+          isNaN(clientEnd.getTime()) ||
+          Math.abs(clientEnd.getTime() - serverEnd.getTime()) > 60_000
+        ) {
+          return NextResponse.json(
+            { error: 'مدت زمان رزرو جدید با مدت خدمت مطابقت ندارد.' },
+            { status: 400 },
+          )
+        }
       }
 
-      if (
-        hasOverlap(
-          existing.hostId,
-          existing.eventTypeId,
-          nextStart,
-          nextEnd,
+      const avail = await validateBookingWindowAndAvailability({
+        hostId: existing.hostId,
+        eventTypeId: existing.eventTypeId,
+        businessId: existing.businessId ?? null,
+        branchId: existing.branchId ?? null,
+        requestedStaffId: existing.staffMemberId ?? null,
+        start: nextStart,
+        durationMinutes,
+        skipLeadCheck: true,
+      })
+      if (!avail.ok) {
+        return NextResponse.json({ error: avail.error }, { status: avail.status })
+      }
+      const nextEnd = avail.end
+      const nextJalali = formatJalali(toJalaliDisplay(nextStart))
+
+      const memLockKeys = buildBookingResourceLockKeys({
+        eventTypeId: existing.eventTypeId,
+        staffIds: [existing.staffMemberId],
+      })
+      const updated = await withBookingResourceLocks(memLockKeys, async () => {
+        if (
+          hasOverlap(
+            existing.hostId,
+            existing.eventTypeId,
+            nextStart,
+            nextEnd,
+            params.id,
+            existing.staffMemberId,
+          )
+        ) {
+          return null
+        }
+        return updateBooking(
           params.id,
-          existing.staffMemberId,
+          existing.hostId,
+          {
+            startTime: nextStart,
+            endTime: nextEnd,
+            jalaliDateFa: nextJalali,
+            status: 'confirmed',
+          },
+          true,
         )
-      ) {
+      })
+      if (!updated) {
         return NextResponse.json(
           { error: 'این زمان قبلاً رزرو شده است. لطفاً زمان دیگری انتخاب کنید.' },
           { status: 409 },
         )
       }
-
-      const nextJalali = formatJalali(toJalaliDisplay(nextStart))
-      const updated = updateBooking(
-        params.id,
-        existing.hostId,
-        {
-          startTime: nextStart,
-          endTime: nextEnd,
-          jalaliDateFa: nextJalali,
-          status: 'confirmed',
-        },
-        true,
-      )
 
       const phone = normalizeDigits(existing.attendeePhone)
         .replace(/^0/, '+98 ')

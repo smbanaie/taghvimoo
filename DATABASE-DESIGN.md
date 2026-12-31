@@ -157,7 +157,7 @@ erDiagram
 | `InAppNotification` | Materialized bell/inbox alerts for logged-in users | `id` (PK), `userId`, `eventType`, `title`, `body`, `href?`, `readAt?`. Index: `(userId, readAt, createdAt)` | `user` (`Cascade`) |
 | `NotificationOutbox` | Transactional outbox queue with idempotency key & retry backoff | `id` (PK), `userId?`, `channel`, `eventType`, `payloadJson` (`Json`), `status` (`OutboxStatus`), `attempts`, `nextRetryAt?`, `idempotencyKey` (UNIQUE). Index: `(status, nextRetryAt)` | `user` (`SetNull`) |
 | `SmsLog` | Provider delivery audit (`kavenegar`, `sms_ir`, `farazsms`, `ghasedak`) | `id` (PK), `phone`, `provider`, `messageType`, `status`, `providerId?`, `error?`. Index: `(phone, createdAt)` | Standalone telemetry log |
-| `BusinessAuditLog` | **Audit log of every Business Owner / Admin / Manager / Staff action** | `id` (PK), `businessId`, `actorUserId?`, `actorName?`, `actorPhone?`, `actorRole`, `action`, `entityType`, `entityId?`, `summaryFa`, `metadataJson?` (`Json?`), `ipAddress?`, `createdAt`. Indexes: `(businessId, createdAt)`, `(businessId, entityType, createdAt)`, `(actorUserId, createdAt)` | `business` -> `Business` (`Cascade`), `actorUser` -> `User` (`SetNull`) |
+| `BusinessAuditLog` | **Audit log of every Business Owner / Admin / Manager / Staff action** | `id` (PK), `businessId`, `branchId?`, `actorUserId?`, `actorName?`, `actorPhone?`, `actorRole`, `action`, `entityType`, `entityId?`, `summaryFa`, `metadataJson?` (`Json?`), `ipAddress?`, `createdAt`. Indexes: `(businessId, createdAt)`, `(businessId, branchId, createdAt)`, `(businessId, entityType, createdAt)`, `(actorUserId, createdAt)` | `business` -> `Business` (`Cascade`), `actorUser` -> `User` (`SetNull`) |
 
 ---
 

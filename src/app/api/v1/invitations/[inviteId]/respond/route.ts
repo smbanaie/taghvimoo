@@ -8,6 +8,7 @@ import { respondToInvitation } from '@/lib/tenants/invitations'
 
 const respondSchema = z.object({
   decision: z.enum(['ACCEPT', 'DECLINE']),
+  inviteToken: z.string().trim().min(16).max(128).optional(),
 })
 
 export async function POST(
@@ -30,6 +31,7 @@ export async function POST(
     userId: session.id,
     userPhone: session.phoneNumber,
     userName: session.name,
+    inviteToken: parsed.data.inviteToken,
     decision: parsed.data.decision,
   })
 

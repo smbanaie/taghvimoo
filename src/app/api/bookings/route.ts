@@ -10,14 +10,15 @@ import { isDatabaseReady } from '@/lib/auth/session-helpers'
 import { getSessionFromRequest } from '@/lib/auth/session'
 import { formatJalali, normalizeDigits, toJalaliDisplay } from '@/lib/jalali/adapter'
 import {
-  acquirePgSlotAdvisoryLock,
+  acquirePgBookingLocks,
   addBooking,
+  buildBookingResourceLockKeys,
   hasOverlap,
   isBookingBlockingStatus,
   listAllBookingsInMemory,
   listBookingsForHostOrBusinesses,
   listRescheduleRequestsForBookingInMemory,
-  withBookingSlotLock,
+  withBookingResourceLocks,
   type BookingRecord,
   type IntakeAnswerItem,
 } from '@/lib/bookings/store'
@@ -26,7 +27,7 @@ import {
   countActiveServicesForHost,
   resolveEventType,
 } from '@/lib/event-types/repository'
-import { resolveCandidateStaffIds } from '@/lib/scheduling/slots'
+import { validateBookingWindowAndAvailability } from '@/lib/scheduling/slots'
 import { isBranchScopedMember } from '@/lib/auth/capabilities'
 import {
   getBusinessById,
@@ -354,16 +355,49 @@ export async function POST(req: NextRequest) {
 
     const hostId = eventType.hostId
     const durationMinutes = eventType.durationMinutes
-    const end = endTime
-      ? new Date(endTime)
-      : new Date(start.getTime() + durationMinutes * 60000)
+    const serverEnd = new Date(start.getTime() + durationMinutes * 60000)
 
-    if (isNaN(end.getTime()) || end <= start) {
+    if (endTime) {
+      const clientEnd = new Date(endTime)
+      if (isNaN(clientEnd.getTime()) || Math.abs(clientEnd.getTime() - serverEnd.getTime()) > 60_000) {
+        return NextResponse.json(
+          { error: 'مدت زمان رزرو با مدت تعریف‌شده برای این خدمت مطابقت ندارد.' },
+          { status: 400 },
+        )
+      }
+    }
+
+    const dbReady = await isDatabaseReady()
+    const ownerTz = dbReady
+      ? (
+          await prisma.user.findUnique({
+            where: { id: hostId },
+            select: { timezone: true },
+          })
+        )?.timezone
+      : null
+
+    const minLeadMinutes = (eventType as { bookingMinLead?: number }).bookingMinLead ?? 0
+    const availabilityCheck = await validateBookingWindowAndAvailability({
+      hostId,
+      eventTypeId: eventType.id,
+      businessId: eventType.businessId ?? null,
+      branchId: branchId ?? eventType.branchId ?? null,
+      requestedStaffId: staffMemberId,
+      start,
+      durationMinutes,
+      minLeadMinutes,
+      timeZone: ownerTz,
+    })
+    if (!availabilityCheck.ok) {
       return NextResponse.json(
-        { error: 'بازه زمانی رزرو معتبر نیست.' },
-        { status: 400 },
+        { error: availabilityCheck.error },
+        { status: availabilityCheck.status },
       )
     }
+
+    const end = availabilityCheck.end
+    const workingStaffIds = availabilityCheck.workingStaffIds
 
     // Validate custom intake form fields on the server
     const intakeSchemaFields = await listIntakeFieldsForService(eventType.id)
@@ -393,21 +427,18 @@ export async function POST(req: NextRequest) {
 
     const bufferedStart = new Date(start.getTime() - eventType.bufferBeforeMin * 60000)
     const bufferedEnd = new Date(end.getTime() + eventType.bufferAfterMin * 60000)
-    const dbReady = await isDatabaseReady()
 
-    const slotLockKey = `booking:${eventType.id}:${start.toISOString()}`
-    const lockedResult = await withBookingSlotLock(slotLockKey, async () => {
-      // Multi-staff conflict & auto-assignment resolution
+    const lockKeys = buildBookingResourceLockKeys({
+      eventTypeId: eventType.id,
+      staffIds: workingStaffIds,
+    })
+    const lockedResult = await withBookingResourceLocks(lockKeys, async () => {
+      // Multi-staff conflict & auto-assignment resolution (only staff working this window)
       let assignedStaffId: string | null = null
       let assignedStaffName: string | null = null
+      const candidateIds = workingStaffIds
 
       if (eventType.businessId) {
-        const candidateIds = await resolveCandidateStaffIds({
-          businessId: eventType.businessId,
-          branchId: branchId ?? eventType.branchId,
-          eventTypeId: eventType.id,
-          requestedStaffId: staffMemberId,
-        })
 
         if (candidateIds.length > 0) {
           if (eventType.capacity > 1) {
@@ -672,19 +703,30 @@ export async function POST(req: NextRequest) {
       }
 
       if (dbReady) {
-        const conflictInTx = await prisma.$transaction(async (tx) => {
-          await acquirePgSlotAdvisoryLock(tx, slotLockKey)
-          if (assignedStaffId && eventType.capacity <= 1) {
-            const clash = await tx.booking.findFirst({
-              where: {
-                staffMemberId: assignedStaffId,
-                status: { notIn: ['cancelled', 'rejected'] },
-                startTime: { lt: bufferedEnd },
-                endTime: { gt: bufferedStart },
-              },
-              select: { id: true },
-            })
-            if (clash) return true
+        const txOutcome = await prisma.$transaction(async (tx) => {
+          await acquirePgBookingLocks(tx, {
+            eventTypeId: eventType.id,
+            staffIds: candidateIds,
+          })
+
+          let txStaffId: string | null = null
+          if (candidateIds.length > 0 && eventType.capacity <= 1) {
+            for (const cid of candidateIds) {
+              const clash = await tx.booking.findFirst({
+                where: {
+                  staffMemberId: cid,
+                  status: { notIn: ['cancelled', 'rejected'] },
+                  startTime: { lt: bufferedEnd },
+                  endTime: { gt: bufferedStart },
+                },
+                select: { id: true },
+              })
+              if (!clash) {
+                txStaffId = cid
+                break
+              }
+            }
+            if (!txStaffId) return { conflict: true, staffId: null }
           } else if (eventType.capacity > 1) {
             const count = await tx.booking.count({
               where: {
@@ -694,7 +736,8 @@ export async function POST(req: NextRequest) {
                 endTime: { gt: bufferedStart },
               },
             })
-            if (count >= eventType.capacity) return true
+            if (count >= eventType.capacity) return { conflict: true, staffId: null }
+            txStaffId = candidateIds[0] ?? assignedStaffId
           } else {
             const clash = await tx.booking.findFirst({
               where: {
@@ -705,7 +748,7 @@ export async function POST(req: NextRequest) {
               },
               select: { id: true },
             })
-            if (clash) return true
+            if (clash) return { conflict: true, staffId: null }
           }
 
           await tx.booking.create({
@@ -715,7 +758,7 @@ export async function POST(req: NextRequest) {
               userId: hostId,
               businessId: eventType.businessId ?? null,
               branchId: branchId ?? eventType.branchId ?? null,
-              staffMemberId: assignedStaffId,
+              staffMemberId: txStaffId,
               customerId: session?.id ?? null,
               attendeeName,
               attendeePhone,
@@ -748,10 +791,10 @@ export async function POST(req: NextRequest) {
             })
           }
 
-          return false
+          return { conflict: false, staffId: txStaffId }
         })
 
-        if (conflictInTx) {
+        if (txOutcome.conflict) {
           return {
             errorResponse: NextResponse.json(
               { error: 'این زمان قبلاً رزرو شده است. لطفاً زمان دیگری انتخاب کنید.' },
@@ -759,6 +802,7 @@ export async function POST(req: NextRequest) {
             ),
           }
         }
+        booking.staffMemberId = txOutcome.staffId
       }
 
       addBooking(booking)

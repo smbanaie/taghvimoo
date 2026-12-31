@@ -89,6 +89,32 @@ export async function withBookingSlotLock<T>(
   }
 }
 
+export function buildBookingResourceLockKeys(params: {
+  eventTypeId: string
+  staffIds?: Array<string | null | undefined>
+}): string[] {
+  const keys = new Set<string>()
+  keys.add(`booking:event:${params.eventTypeId}`)
+  for (const sid of params.staffIds ?? []) {
+    const clean = sid?.trim()
+    if (clean) keys.add(`booking:staff:${clean}`)
+  }
+  return Array.from(keys).sort()
+}
+
+export async function withBookingResourceLocks<T>(
+  lockKeys: string[],
+  fn: () => Promise<T>,
+): Promise<T> {
+  const sorted = Array.from(new Set(lockKeys.filter(Boolean))).sort()
+  if (sorted.length === 0) return fn()
+  const runNext = (idx: number): Promise<T> => {
+    if (idx >= sorted.length) return fn()
+    return withBookingSlotLock(sorted[idx], () => runNext(idx + 1))
+  }
+  return runNext(0)
+}
+
 function isPostgresUrl(): boolean {
   const url = process.env.DATABASE_URL?.trim().toLowerCase() ?? ''
   return url.startsWith('postgres://') || url.startsWith('postgresql://')
@@ -103,6 +129,20 @@ export async function acquirePgSlotAdvisoryLock(
     'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
     lockKey,
   )
+}
+
+export async function acquirePgBookingLocks(
+  tx: { $executeRawUnsafe: (query: string, ...values: unknown[]) => Promise<unknown> },
+  params: { eventTypeId: string; staffIds?: Array<string | null | undefined> },
+): Promise<void> {
+  if (!isPostgresUrl()) return
+  const keys = buildBookingResourceLockKeys(params)
+  for (const key of keys) {
+    await tx.$executeRawUnsafe(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+      key,
+    )
+  }
 }
 
 export function isBookingBlockingStatus(status: string): boolean {

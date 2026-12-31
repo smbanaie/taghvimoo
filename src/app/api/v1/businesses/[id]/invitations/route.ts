@@ -107,11 +107,12 @@ export async function POST(
   return NextResponse.json(
     {
       success: true,
+      inviteToken: result.inviteToken,
       invitation: {
         ...result.invitation,
         roleLabelFa: getRoleLabelFa(result.invitation.role),
       },
     },
-    { status: 201 },
+    { status: 201, headers: { 'Cache-Control': 'no-store' } },
   )
 }

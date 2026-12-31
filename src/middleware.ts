@@ -49,6 +49,14 @@ const SECURE_HEADERS: Record<string, string> = {
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 }
 
+function resolveExpectedHost(request: NextRequest): string | null {
+  const fwdHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim()
+  const host = request.headers.get('host')?.trim()
+  const candidate = fwdHost || host || null
+  if (!candidate || /[\s/@\\]/.test(candidate)) return null
+  return candidate.toLowerCase()
+}
+
 function isSameOriginMutation(request: NextRequest): boolean {
   const authHeader = request.headers.get('authorization')
   if (authHeader?.startsWith('Bearer ')) {
@@ -61,13 +69,16 @@ function isSameOriginMutation(request: NextRequest): boolean {
     return true
   }
 
-  const expectedHost =
-    request.headers.get('x-forwarded-host') ?? request.headers.get('host')
+  const secFetchSite = request.headers.get('sec-fetch-site')
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    return false
+  }
+
+  const expectedHost = resolveExpectedHost(request)
   const origin = request.headers.get('origin')
   if (origin && expectedHost) {
     try {
-      const originHost = new URL(origin).host
-      return originHost === expectedHost
+      return new URL(origin).host.toLowerCase() === expectedHost
     } catch {
       return false
     }
@@ -76,18 +87,21 @@ function isSameOriginMutation(request: NextRequest): boolean {
   const referer = request.headers.get('referer')
   if (referer && expectedHost) {
     try {
-      const refererHost = new URL(referer).host
-      return refererHost === expectedHost
+      return new URL(referer).host.toLowerCase() === expectedHost
     } catch {
       return false
     }
   }
 
-  const secFetchSite = request.headers.get('sec-fetch-site')
-  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+  if (secFetchSite === 'same-origin') {
+    return true
+  }
+
+  if (process.env.STRICT_CSRF_ORIGIN === '1') {
     return false
   }
 
+  // Allow non-browser API clients without Origin/Referer/Sec-Fetch-Site when strict mode is off
   return !origin
 }
 

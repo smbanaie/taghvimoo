@@ -226,7 +226,13 @@ test.describe('Phase P5 — Multi-Business, Multi-Admin, Operator RBAC & Verifie
       )
       expect(badResend.status()).toBe(403)
 
-      // Owner cannot create BRANCH_MANAGER without a branchId (H7)
+      // Branch manager cannot revoke a higher-privilege ADMIN invitation
+      const badRevoke = await mgrPage.request.delete(
+        `/api/v1/businesses/${business.id}/invitations/${pendingAdmInv.id}`,
+      )
+      expect(badRevoke.status()).toBe(403)
+
+      // Owner cannot create BRANCH_MANAGER or OPERATOR without a branchId (strict 403)
       const mgrNoBranch = await page.request.post(
         `/api/v1/businesses/${business.id}/invitations`,
         {
@@ -239,7 +245,21 @@ test.describe('Phase P5 — Multi-Business, Multi-Admin, Operator RBAC & Verifie
           },
         },
       )
-      expect([400, 403]).toContain(mgrNoBranch.status())
+      expect(mgrNoBranch.status()).toBe(403)
+
+      const opNoBranch = await page.request.post(
+        `/api/v1/businesses/${business.id}/invitations`,
+        {
+          data: {
+            phoneNumber: uniquePhone('p5onb'),
+            displayName: 'اپراتور بدون شعبه',
+            role: 'OPERATOR',
+            branchId: null,
+            isBookable: false,
+          },
+        },
+      )
+      expect(opNoBranch.status()).toBe(403)
     } finally {
       await mgrCtx.close()
     }
@@ -351,7 +371,7 @@ test.describe('Phase P5 — Multi-Business, Multi-Admin, Operator RBAC & Verifie
           eventTypeId: svcA.id,
           attendeeName: 'مشتری شعبه الف',
           attendeePhone: custPhone,
-          startTime: '2026-12-12T06:30:00.000Z',
+          startTime: '2027-01-09T06:30:00.000Z',
           paymentMethod: 'CASH',
         },
       })
@@ -363,7 +383,7 @@ test.describe('Phase P5 — Multi-Business, Multi-Admin, Operator RBAC & Verifie
           eventTypeId: svcB.id,
           attendeeName: 'مشتری شعبه ب',
           attendeePhone: custPhone,
-          startTime: '2026-12-12T08:00:00.000Z',
+          startTime: '2027-01-09T08:00:00.000Z',
           paymentMethod: 'CASH',
         },
       })
@@ -402,7 +422,9 @@ test.describe('Phase P5 — Multi-Business, Multi-Admin, Operator RBAC & Verifie
       },
     })
     expect(invOpRes.status()).toBe(201)
-    const { invitation: opInvite } = await invOpRes.json()
+    const { invitation: opInvite, inviteToken: opInviteToken } = await invOpRes.json()
+    expect(typeof opInviteToken).toBe('string')
+    expect(opInviteToken.length).toBeGreaterThanOrEqual(24)
 
     // Operator accepts invite and verifies allow/deny matrix
     const opCtx = await browser.newContext()
@@ -410,9 +432,16 @@ test.describe('Phase P5 — Multi-Business, Multi-Admin, Operator RBAC & Verifie
     let operatorMemberId = ''
     try {
       await signInViaApi(opPage, operatorPhone)
+      // Wrong inviteToken must be rejected with 403
+      const badTokenRes = await opPage.request.post(
+        `/api/v1/invitations/${opInvite.id}/respond`,
+        { data: { decision: 'ACCEPT', inviteToken: 'wrong-token-0123456789abcdef' } },
+      )
+      expect(badTokenRes.status()).toBe(403)
+
       const acceptOp = await opPage.request.post(
         `/api/v1/invitations/${opInvite.id}/respond`,
-        { data: { decision: 'ACCEPT' } },
+        { data: { decision: 'ACCEPT', inviteToken: opInviteToken } },
       )
       expect(acceptOp.ok()).toBe(true)
       operatorMemberId = (await acceptOp.json()).member.id

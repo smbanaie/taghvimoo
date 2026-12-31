@@ -815,6 +815,7 @@ model BusinessAuditLog {
   id           String   @id @default(uuid())
   businessId   String
   business     Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branchId     String?
   actorUserId  String?
   actorUser    User?    @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
   actorName    String?
@@ -829,6 +830,7 @@ model BusinessAuditLog {
   createdAt    DateTime @default(now())
 
   @@index([businessId, createdAt])
+  @@index([businessId, branchId, createdAt])
   @@index([businessId, entityType, createdAt])
   @@index([actorUserId, createdAt])
 }

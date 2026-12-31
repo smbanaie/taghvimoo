@@ -139,7 +139,7 @@ test.describe('Phase P4 — Fee Waiver Audit Traceability & Central Event Dispat
           eventTypeId: service.id,
           attendeeName: 'مشتری رویداد تست',
           attendeePhone: custPhone,
-          startTime: '2026-12-09T06:30:00.000Z',
+          startTime: '2027-01-06T06:30:00.000Z',
           paymentMethod: 'ONLINE',
           gateway: 'ZARINPAL',
         },
@@ -381,7 +381,7 @@ test.describe('Phase P4 — Fee Waiver Audit Traceability & Central Event Dispat
           eventTypeId: service.id,
           attendeeName: 'کاربر جریان زنده',
           attendeePhone: custPhone,
-          startTime: '2026-12-10T07:00:00.000Z',
+          startTime: '2027-01-07T07:00:00.000Z',
           paymentMethod: 'CASH',
         },
       })

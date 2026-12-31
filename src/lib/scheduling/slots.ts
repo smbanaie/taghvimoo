@@ -119,6 +119,205 @@ export async function resolveCandidateStaffIds(params: {
   return candidates.map((m) => m.id)
 }
 
+export function resolveValidTimeZone(tz?: string | null): string {
+  const candidate = tz?.trim() || 'Asia/Tehran'
+  try {
+    new Intl.DateTimeFormat('en-GB', { timeZone: candidate })
+    return candidate
+  } catch {
+    return 'Asia/Tehran'
+  }
+}
+
+export function getZonedWallClockInfo(
+  date: Date,
+  timeZone: string,
+): { dateYmd: string; weekday: number; minutesFromMidnight: number; hhmm: string } {
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+  const parts = formatter.formatToParts(date)
+  const map: Record<string, number> = {}
+  for (const p of parts) {
+    if (p.type !== 'literal') map[p.type] = Number(p.value)
+  }
+  const year = map.year
+  const month = map.month
+  const day = map.day
+  const hour = map.hour === 24 ? 0 : map.hour
+  const minute = map.minute
+  const dateYmd = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+  const probe = new Date(Date.UTC(year, month - 1, day, 12, 0, 0))
+  const weekday = getIranianWeekdayIndex(probe)
+  return {
+    dateYmd,
+    weekday,
+    minutesFromMidnight: hour * 60 + minute,
+    hhmm: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
+  }
+}
+
+/**
+ * Shared server-side booking window & working-hours validator used by
+ * web bookings, Telegram/Instagram bots, and reschedule approval.
+ */
+export async function validateBookingWindowAndAvailability(params: {
+  hostId: string
+  eventTypeId: string
+  businessId?: string | null
+  branchId?: string | null
+  requestedStaffId?: string | null
+  start: Date
+  durationMinutes: number
+  minLeadMinutes?: number
+  timeZone?: string | null
+  skipLeadCheck?: boolean
+}): Promise<
+  | {
+      ok: true
+      start: Date
+      end: Date
+      timeZone: string
+      candidateStaffIds: string[]
+      workingStaffIds: string[]
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const {
+    hostId,
+    eventTypeId,
+    businessId,
+    branchId,
+    requestedStaffId,
+    start,
+    durationMinutes,
+    minLeadMinutes = 0,
+    skipLeadCheck = false,
+  } = params
+
+  if (isNaN(start.getTime())) {
+    return { ok: false, status: 400, error: 'زمان شروع معتبر نیست.' }
+  }
+
+  const nowMs = Date.now()
+  if (start.getTime() <= nowMs) {
+    return { ok: false, status: 400, error: 'امکان ثبت رزرو برای زمان گذشته وجود ندارد.' }
+  }
+
+  const effectiveLead = Math.max(0, minLeadMinutes)
+  if (!skipLeadCheck && start.getTime() < nowMs + effectiveLead * 60000) {
+    return {
+      ok: false,
+      status: 400,
+      error: `حداقل فاصلهٔ زمانی تا شروع نوبت ${effectiveLead} دقیقه است.`,
+    }
+  }
+
+  const safeDuration = Math.max(5, Math.min(durationMinutes, 24 * 60))
+  const end = new Date(start.getTime() + safeDuration * 60000)
+  const timeZone = resolveValidTimeZone(params.timeZone)
+  const local = getZonedWallClockInfo(start, timeZone)
+  const endMinutes = local.minutesFromMidnight + safeDuration
+
+  // Prevent bookings spanning past midnight in the business timezone unless explicitly supported
+  if (endMinutes > 24 * 60) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'بازهٔ زمانی انتخاب‌شده خارج از ساعت کاری روزانه است.',
+    }
+  }
+
+  const candidateStaffIds = await resolveCandidateStaffIds({
+    businessId,
+    branchId,
+    eventTypeId,
+    requestedStaffId,
+  })
+
+  if (businessId && requestedStaffId && requestedStaffId !== 'any' && candidateStaffIds.length === 0) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'متخصص انتخاب‌شده فعال نیست یا به این خدمت/شعبه اختصاص ندارد.',
+    }
+  }
+
+  const hostFallbackRules = await listAvailabilityForHost(hostId)
+
+  if (businessId && candidateStaffIds.length > 0) {
+    const workingStaffIds: string[] = []
+    for (const memberId of candidateStaffIds) {
+      const memberRules = await listAvailabilityForMember(memberId)
+      const sourceRules = memberRules.length > 0 ? memberRules : hostFallbackRules
+      let ranges = sourceRules
+        .filter((r) => r.weekday === local.weekday && r.isActive)
+        .map((r) => ({ start: parseMinutes(r.startTime), end: parseMinutes(r.endTime) }))
+
+      if (sourceRules.length === 0 && local.weekday !== 6) {
+        ranges = [{ start: 9 * 60, end: 17 * 60 }]
+      }
+
+      const fits = ranges.some(
+        (r) => local.minutesFromMidnight >= r.start && endMinutes <= r.end,
+      )
+      if (fits) workingStaffIds.push(memberId)
+    }
+
+    if (workingStaffIds.length === 0) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'زمان انتخاب‌شده خارج از ساعت کاری متخصص یا شعبه است.',
+      }
+    }
+
+    return {
+      ok: true,
+      start,
+      end,
+      timeZone,
+      candidateStaffIds,
+      workingStaffIds,
+    }
+  }
+
+  // Legacy single-host / no-staff service working hours check
+  let dayRanges = hostFallbackRules
+    .filter((r) => r.weekday === local.weekday && r.isActive)
+    .map((r) => ({ start: parseMinutes(r.startTime), end: parseMinutes(r.endTime) }))
+
+  if (hostFallbackRules.length === 0 && local.weekday !== 6) {
+    dayRanges = [{ start: 9 * 60, end: 17 * 60 }]
+  }
+
+  const fitsHost = dayRanges.some(
+    (r) => local.minutesFromMidnight >= r.start && endMinutes <= r.end,
+  )
+  if (!fitsHost) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'زمان انتخاب‌شده خارج از ساعت کاری این خدمت است.',
+    }
+  }
+
+  return {
+    ok: true,
+    start,
+    end,
+    timeZone,
+    candidateStaffIds,
+    workingStaffIds: [],
+  }
+}
+
 export async function getAvailableSlotsForDate(params: {
   hostId: string
   eventTypeId: string

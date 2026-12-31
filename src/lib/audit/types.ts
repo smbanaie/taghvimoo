@@ -74,6 +74,7 @@ export interface BusinessAuditLogRecord {
   id: string
   businessId: string
   businessName?: string | null
+  branchId?: string | null
   actorUserId: string | null
   actorName: string | null
   actorPhone: string | null

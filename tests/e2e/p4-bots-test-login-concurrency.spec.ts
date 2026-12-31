@@ -31,16 +31,21 @@ test.describe('Phase P4 — OTP-Free Test Login, Telegram/Instagram Bots & Slot 
     page,
   }) => {
     const listRes = await page.request.get('/api/auth/test-accounts')
-    if (listRes.status() === 200) {
-      const bodyText = await listRes.text()
-      expect(bodyText).not.toContain('Admin@1405')
-      expect(bodyText).not.toContain('Salon@1405')
-      expect(bodyText).not.toContain('Dental@1405')
-      expect(bodyText).not.toContain('Data@1405')
-      expect(bodyText).not.toContain('Gym@1405')
-      expect(bodyText).not.toContain('User@1405')
-    } else {
-      expect(listRes.status()).toBe(403)
+    expect(listRes.status()).toBe(200)
+    const bodyText = await listRes.text()
+    expect(bodyText).not.toContain('Admin@1405')
+    expect(bodyText).not.toContain('Salon@1405')
+    expect(bodyText).not.toContain('Dental@1405')
+    expect(bodyText).not.toContain('Data@1405')
+    expect(bodyText).not.toContain('Gym@1405')
+    expect(bodyText).not.toContain('User@1405')
+
+    const listJson = JSON.parse(bodyText) as { enabled: boolean; accounts: unknown[] }
+    const testLoginAllowed =
+      process.env.ALLOW_TEST_ACCOUNTS === '1' && process.env.NODE_ENV !== 'production'
+    if (!testLoginAllowed) {
+      expect(listJson.enabled).toBe(false)
+      expect(listJson.accounts).toEqual([])
     }
 
     await page.goto('/login')
@@ -52,7 +57,7 @@ test.describe('Phase P4 — OTP-Free Test Login, Telegram/Instagram Bots & Slot 
     const badRes = await page.request.post('/api/auth/password-login', {
       data: { identifier: 'admin', password: 'WrongPassword123' },
     })
-    expect([401, 403]).toContain(badRes.status())
+    expect(badRes.status()).toBe(testLoginAllowed ? 401 : 403)
 
     await page.goto('/auth')
     await expect(page.locator('[data-testid="auth-title"]')).toHaveText(
@@ -246,6 +251,29 @@ test.describe('Phase P4 — OTP-Free Test Login, Telegram/Instagram Bots & Slot 
     }
     expect(dmRes.ok()).toBe(true)
     expect((await dmRes.json()).replies).toHaveLength(1)
+
+    // Duplicate mid retry must be ignored (0 replies)
+    const dmRetryRes = await page.request.post('/api/v1/bots/instagram/webhook', {
+      data: {
+        object: 'instagram',
+        entry: [
+          {
+            id: 'ig-page-1',
+            messaging: [
+              {
+                sender: { id: 'ig-user-102' },
+                message: {
+                  mid: uniqueMid,
+                  text: `رزرو barbershop-farsi ${igDate} 10:00 09124445566`,
+                },
+              },
+            ],
+          },
+        ],
+      },
+    })
+    expect(dmRetryRes.ok()).toBe(true)
+    expect((await dmRetryRes.json()).replies).toHaveLength(0)
   })
 
   test('P4-3: Distributed rate limiter enforces quota and concurrent booking mutex prevents double bookings on identical 1-staff slot', async ({
@@ -313,10 +341,49 @@ test.describe('Phase P4 — OTP-Free Test Login, Telegram/Instagram Bots & Slot 
     expect(okCount).toBe(1)
     expect(conflictCount).toBe(4)
 
-    // Confirm database/store holds strictly 1 booking for that business
+    // Confirm client endTime tampering (1-minute booking for 30-min service) is rejected with 400
+    const tamperRes = await page.request.post('/api/bookings', {
+      data: {
+        eventTypeId: service.id,
+        attendeeName: 'تلاش دستکاری مدت',
+        attendeePhone: '09120001199',
+        startTime: '2027-03-11T07:30:00.000Z',
+        endTime: '2027-03-11T07:31:00.000Z',
+        paymentMethod: 'CASH',
+        sourceChannel: 'WEB',
+      },
+    })
+    expect(tamperRes.status()).toBe(400)
+
+    // Staggered overlapping booking race: 10:00 and 10:15 for same 1-staff 30-min service
+    const staggerA = page.request.post('/api/bookings', {
+      data: {
+        eventTypeId: service.id,
+        attendeeName: 'مشتری هم‌پوشان ۱',
+        attendeePhone: '09120001181',
+        startTime: '2027-03-14T06:30:00.000Z', // 10:00 Tehran (Sunday)
+        paymentMethod: 'CASH',
+        sourceChannel: 'WEB',
+      },
+    })
+    const staggerB = page.request.post('/api/bookings', {
+      data: {
+        eventTypeId: service.id,
+        attendeeName: 'مشتری هم‌پوشان ۲',
+        attendeePhone: '09120001182',
+        startTime: '2027-03-14T06:45:00.000Z', // 10:15 Tehran (Sunday)
+        paymentMethod: 'CASH',
+        sourceChannel: 'WEB',
+      },
+    })
+    const staggerStatuses = (await Promise.all([staggerA, staggerB])).map((r) => r.status())
+    expect(staggerStatuses.filter((s) => s === 200)).toHaveLength(1)
+    expect(staggerStatuses.filter((s) => s === 409)).toHaveLength(1)
+
+    // Confirm database/store holds strictly 2 bookings (1 from exact race + 1 from staggered race)
     const listRes = await page.request.get(`/api/bookings?businessId=${business.id}`)
     expect(listRes.ok()).toBe(true)
     const listJson = await listRes.json()
-    expect(listJson.bookings).toHaveLength(1)
+    expect(listJson.bookings).toHaveLength(2)
   })
 })

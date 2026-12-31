@@ -1,6 +1,6 @@
 // src/lib/auth/test-accounts.ts
 // Pre-configured test accounts for local/preview testing (OTP disabled in test mode).
-// Never active in production unless ENABLE_TEST_LOGIN=true is explicitly set.
+// Disabled unconditionally in production; requires ALLOW_TEST_ACCOUNTS=1 otherwise.
 import crypto from 'node:crypto'
 import { normalizeDigits } from '@/lib/jalali/adapter'
 

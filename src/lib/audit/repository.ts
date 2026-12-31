@@ -11,7 +11,12 @@ import {
   listAllBusinessesForSuperAdmin,
   requireBusinessRole,
 } from '@/lib/tenants/repository'
-import { canViewAuditEventForMember } from '@/lib/auth/capabilities'
+import {
+  GOVERNANCE_AUDIT_ACTIONS,
+  GOVERNANCE_AUDIT_ENTITY_TYPES,
+  canViewAuditEventForMember,
+  isBranchScopedMember,
+} from '@/lib/auth/capabilities'
 import type { AuditActionType, AuditEntityType, BusinessAuditLogRecord } from './types'
 
 const globalForAudit = globalThis as unknown as {
@@ -76,6 +81,7 @@ function sanitizeMetadata(meta?: Record<string, unknown> | null): Record<string,
 
 export async function recordBusinessAuditLog(input: {
   businessId: string | null | undefined
+  branchId?: string | null
   actorUserId?: string | null
   actorName?: string | null
   actorPhone?: string | null
@@ -103,11 +109,16 @@ export async function recordBusinessAuditLog(input: {
 
     const cleanMeta = sanitizeMetadata(input.metadata)
     const summaryFa = input.summaryFa.trim().slice(0, 400)
+    const resolvedBranchId =
+      input.branchId?.trim() ||
+      (typeof cleanMeta?.branchId === 'string' ? cleanMeta.branchId.trim() : null) ||
+      null
 
     if (!(await isDatabaseReady())) {
       const row: BusinessAuditLogRecord = {
         id: crypto.randomUUID(),
         businessId: input.businessId,
+        branchId: resolvedBranchId,
         actorUserId: input.actorUserId ?? null,
         actorName: resolvedName,
         actorPhone: input.actorPhone ?? null,
@@ -129,6 +140,7 @@ export async function recordBusinessAuditLog(input: {
     const created = await prisma.businessAuditLog.create({
       data: {
         businessId: input.businessId,
+        branchId: resolvedBranchId,
         actorUserId: input.actorUserId ?? null,
         actorName: resolvedName,
         actorPhone: input.actorPhone ?? null,
@@ -145,6 +157,7 @@ export async function recordBusinessAuditLog(input: {
     return {
       id: created.id,
       businessId: created.businessId,
+      branchId: created.branchId,
       actorUserId: created.actorUserId,
       actorName: created.actorName,
       actorPhone: created.actorPhone,
@@ -227,10 +240,44 @@ export async function listBusinessAuditLogs(params: {
     }
   }
 
-  const isPrivileged = member.role === 'OWNER' || member.role === 'ADMIN'
+  const govActions = Array.from(GOVERNANCE_AUDIT_ACTIONS)
+  const govEntities = Array.from(GOVERNANCE_AUDIT_ENTITY_TYPES)
+  const andFilters: Prisma.BusinessAuditLogWhereInput[] = []
+
+  if (member.role === 'STAFF') {
+    andFilters.push({ actorUserId: member.userId })
+    andFilters.push({ action: { notIn: govActions } })
+    andFilters.push({ entityType: { notIn: govEntities } })
+  } else if (isBranchScopedMember(member)) {
+    const actorBranch = member.branchId?.trim() || null
+    const branchOrOwn: Prisma.BusinessAuditLogWhereInput[] = []
+    if (actorBranch) {
+      branchOrOwn.push({
+        AND: [
+          { branchId: actorBranch },
+          { action: { notIn: govActions } },
+          { entityType: { notIn: govEntities } },
+        ],
+      })
+    }
+    branchOrOwn.push({
+      AND: [
+        { actorUserId: member.userId },
+        { branchId: null },
+        { action: { notIn: govActions } },
+        { entityType: { notIn: govEntities } },
+      ],
+    })
+    if (member.role === 'BRANCH_MANAGER') {
+      branchOrOwn.push({
+        AND: [{ entityType: 'INVITATION' }, { actorUserId: member.userId }],
+      })
+    }
+    andFilters.push({ OR: branchOrOwn })
+  }
+
   const where: Prisma.BusinessAuditLogWhereInput = {
     businessId: params.businessId,
-    ...(member.role === 'STAFF' ? { actorUserId: member.userId } : {}),
     ...(params.entityType ? { entityType: params.entityType } : {}),
     ...(params.action ? { action: params.action } : {}),
     ...(params.fromDate || params.toDate
@@ -251,41 +298,41 @@ export async function listBusinessAuditLogs(params: {
           ],
         }
       : {}),
+    ...(andFilters.length > 0 ? { AND: andFilters } : {}),
   }
 
-  const [rows, rawTotalCount] = await Promise.all([
+  const [rows, totalCount] = await Promise.all([
     prisma.businessAuditLog.findMany({
       where,
       orderBy: { createdAt: 'desc' },
-      take: isPrivileged || member.role === 'STAFF' ? limit : Math.min(limit * 3, 500),
+      take: limit,
     }),
     prisma.businessAuditLog.count({ where }),
   ])
 
-  const mapped = rows
-    .map((r) => ({
-      id: r.id,
-      businessId: r.businessId,
-      actorUserId: r.actorUserId,
-      actorName: r.actorName,
-      actorPhone: r.actorPhone,
-      actorRole: r.actorRole,
-      action: r.action,
-      entityType: r.entityType,
-      entityId: r.entityId,
-      summaryFa: r.summaryFa,
-      metadata:
-        r.metadataJson && typeof r.metadataJson === 'object'
-          ? (r.metadataJson as Record<string, unknown>)
-          : null,
-      ipAddress: r.ipAddress,
-      createdAt: r.createdAt,
-    }))
-    .filter((item) => canViewAuditEventForMember(member, item))
+  const mapped = rows.map((r) => ({
+    id: r.id,
+    businessId: r.businessId,
+    branchId: r.branchId,
+    actorUserId: r.actorUserId,
+    actorName: r.actorName,
+    actorPhone: r.actorPhone,
+    actorRole: r.actorRole,
+    action: r.action,
+    entityType: r.entityType,
+    entityId: r.entityId,
+    summaryFa: r.summaryFa,
+    metadata:
+      r.metadataJson && typeof r.metadataJson === 'object'
+        ? (r.metadataJson as Record<string, unknown>)
+        : null,
+    ipAddress: r.ipAddress,
+    createdAt: r.createdAt,
+  }))
 
   return {
-    logs: mapped.slice(0, limit),
-    totalCount: isPrivileged || member.role === 'STAFF' ? rawTotalCount : mapped.length,
+    logs: mapped,
+    totalCount,
     myRole: member.role,
   }
 }

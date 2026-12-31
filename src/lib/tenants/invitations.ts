@@ -6,7 +6,11 @@
 import crypto from 'node:crypto'
 import { prisma } from '@/lib/prisma'
 import { isDatabaseReady } from '@/lib/auth/session-helpers'
-import { canActorGrantRole, isBranchScopedMember } from '@/lib/auth/capabilities'
+import {
+  canActorGrantRole,
+  isBranchScopedMember,
+  strictBranchMatch,
+} from '@/lib/auth/capabilities'
 import { seedAvailabilityInMemory } from '@/lib/availability/store'
 import { normalizeIranianPhone } from '@/lib/phone'
 import { getBusinessById, requireBusinessRole } from './repository'
@@ -24,9 +28,25 @@ function hashInviteToken(rawToken: string): string {
   return crypto.createHash('sha256').update(rawToken).digest('hex')
 }
 
+const globalForInviteHashes = globalThis as unknown as {
+  __ttInviteTokenHashes?: Map<string, string>
+}
+
+const memInviteHashes: Map<string, string> =
+  globalForInviteHashes.__ttInviteTokenHashes ??
+  (globalForInviteHashes.__ttInviteTokenHashes = new Map())
+
 function generateInviteToken(): { rawToken: string; tokenHash: string } {
   const rawToken = crypto.randomBytes(24).toString('base64url')
   return { rawToken, tokenHash: hashInviteToken(rawToken) }
+}
+
+function verifyInviteTokenHash(rawToken: string, expectedHash: string | undefined): boolean {
+  if (!expectedHash) return false
+  const actualBuf = Buffer.from(hashInviteToken(rawToken.trim()), 'hex')
+  const expectedBuf = Buffer.from(expectedHash, 'hex')
+  if (actualBuf.length !== expectedBuf.length || actualBuf.length === 0) return false
+  return crypto.timingSafeEqual(actualBuf, expectedBuf)
 }
 
 function isExpired(inv: { status: string; expiresAt: Date }): boolean {
@@ -148,6 +168,7 @@ export async function createBusinessInvitation(params: {
       updatedAt: now,
     }
     state.invitations.set(inv.id, inv)
+    memInviteHashes.set(inv.id, tokenHash)
     return { invitation: inv, inviteToken: rawToken, actorRole: actor.role }
   }
 
@@ -394,7 +415,7 @@ export async function resendBusinessInvitation(params: {
     if (!inv || inv.businessId !== params.businessId) {
       return { error: 'دعوت‌نامه یافت نشد.', status: 404 }
     }
-    if (isBranchScopedMember(actor) && inv.branchId !== actor.branchId) {
+    if (!strictBranchMatch(actor, inv.branchId)) {
       return {
         error: 'دسترسی غیرمجاز به دعوت‌نامهٔ شعبهٔ دیگر.',
         status: 403,
@@ -438,6 +459,7 @@ export async function resendBusinessInvitation(params: {
       updatedAt: now,
     }
     state.invitations.set(inv.id, updated)
+    memInviteHashes.set(inv.id, tokenHash)
     return { invitation: updated, inviteToken: rawToken, actorRole: actor.role }
   }
 
@@ -445,7 +467,7 @@ export async function resendBusinessInvitation(params: {
     where: { id: params.inviteId, businessId: params.businessId },
   })
   if (!existing) return { error: 'دعوت‌نامه یافت نشد.', status: 404 }
-  if (isBranchScopedMember(actor) && existing.branchId !== actor.branchId) {
+  if (!strictBranchMatch(actor, existing.branchId)) {
     return {
       error: 'دسترسی غیرمجاز به دعوت‌نامهٔ شعبهٔ دیگر.',
       status: 403,
@@ -485,8 +507,8 @@ export async function resendBusinessInvitation(params: {
     }
   }
 
-  const updated = await prisma.businessInvitation.update({
-    where: { id: existing.id },
+  const claimResend = await prisma.businessInvitation.updateMany({
+    where: { id: existing.id, businessId: params.businessId, status: { not: 'ACCEPTED' } },
     data: {
       tokenHash,
       status: 'PENDING',
@@ -495,6 +517,12 @@ export async function resendBusinessInvitation(params: {
       acceptedAt: null,
       revokedAt: null,
     },
+  })
+  if (claimResend.count === 0) {
+    return { error: 'این دعوت‌نامه هم‌زمان پذیرفته یا تغییر وضعیت داده است.', status: 409 }
+  }
+  const updated = await prisma.businessInvitation.findUniqueOrThrow({
+    where: { id: existing.id },
     include: {
       business: { select: { name: true } },
       branch: { select: { name: true } },
@@ -536,6 +564,7 @@ export async function revokeBusinessInvitation(params: {
 }): Promise<{
   invitation?: BusinessInvitationRecord
   actorRole?: BusinessMemberRoleValue
+  isEscalationAttempt?: boolean
   error?: string
   status?: number
 }> {
@@ -554,8 +583,26 @@ export async function revokeBusinessInvitation(params: {
     if (!inv || inv.businessId !== params.businessId) {
       return { error: 'دعوت‌نامه یافت نشد.', status: 404 }
     }
-    if (isBranchScopedMember(actor) && inv.branchId !== actor.branchId) {
-      return { error: 'دسترسی غیرمجاز به دعوت‌نامهٔ شعبهٔ دیگر.', status: 403 }
+    if (!strictBranchMatch(actor, inv.branchId)) {
+      return {
+        error: 'دسترسی غیرمجاز به دعوت‌نامهٔ شعبهٔ دیگر.',
+        status: 403,
+        actorRole: actor.role,
+        isEscalationAttempt: true,
+      }
+    }
+    const grant = canActorGrantRole({
+      actor,
+      targetRole: inv.role,
+      targetBranchId: inv.branchId,
+    })
+    if (!grant.allowed) {
+      return {
+        error: grant.reason || 'شما مجوز لغو این دعوت‌نامه را ندارید.',
+        status: 403,
+        actorRole: actor.role,
+        isEscalationAttempt: true,
+      }
     }
     if (inv.status === 'ACCEPTED') {
       return { error: 'دعوت‌نامهٔ پذیرفته‌شده قابل لغو نیست.', status: 409 }
@@ -574,16 +621,40 @@ export async function revokeBusinessInvitation(params: {
     where: { id: params.inviteId, businessId: params.businessId },
   })
   if (!existing) return { error: 'دعوت‌نامه یافت نشد.', status: 404 }
-  if (isBranchScopedMember(actor) && existing.branchId !== actor.branchId) {
-    return { error: 'دسترسی غیرمجاز به دعوت‌نامهٔ شعبهٔ دیگر.', status: 403 }
+  if (!strictBranchMatch(actor, existing.branchId)) {
+    return {
+      error: 'دسترسی غیرمجاز به دعوت‌نامهٔ شعبهٔ دیگر.',
+      status: 403,
+      actorRole: actor.role,
+      isEscalationAttempt: true,
+    }
+  }
+  const grant = canActorGrantRole({
+    actor,
+    targetRole: existing.role as BusinessMemberRoleValue,
+    targetBranchId: existing.branchId,
+  })
+  if (!grant.allowed) {
+    return {
+      error: grant.reason || 'شما مجوز لغو این دعوت‌نامه را ندارید.',
+      status: 403,
+      actorRole: actor.role,
+      isEscalationAttempt: true,
+    }
   }
   if (existing.status === 'ACCEPTED') {
     return { error: 'دعوت‌نامهٔ پذیرفته‌شده قابل لغو نیست.', status: 409 }
   }
 
-  const updated = await prisma.businessInvitation.update({
-    where: { id: existing.id },
+  const claimRevoke = await prisma.businessInvitation.updateMany({
+    where: { id: existing.id, businessId: params.businessId, status: { not: 'ACCEPTED' } },
     data: { status: 'REVOKED', revokedAt: now },
+  })
+  if (claimRevoke.count === 0) {
+    return { error: 'دعوت‌نامه هم‌زمان پذیرفته یا تغییر وضعیت داده است.', status: 409 }
+  }
+  const updated = await prisma.businessInvitation.findUniqueOrThrow({
+    where: { id: existing.id },
     include: {
       business: { select: { name: true } },
       branch: { select: { name: true } },
@@ -622,6 +693,7 @@ export async function respondToInvitation(params: {
   userId: string
   userPhone: string
   userName?: string
+  inviteToken?: string
   decision: 'ACCEPT' | 'DECLINE'
 }): Promise<{
   invitation?: BusinessInvitationRecord
@@ -638,6 +710,9 @@ export async function respondToInvitation(params: {
     if (!inv) return { error: 'دعوت‌نامه یافت نشد.', status: 404 }
     if (inv.phoneNumber !== normalizedPhone) {
       return { error: 'این دعوت‌نامه برای شماره همراه شما صادر نشده است.', status: 403 }
+    }
+    if (params.inviteToken && !verifyInviteTokenHash(params.inviteToken, memInviteHashes.get(inv.id))) {
+      return { error: 'توکن دعوت‌نامه نامعتبر است.', status: 403 }
     }
     if (inv.status !== 'PENDING') {
       return { error: 'این دعوت‌نامه دیگر فعال نیست.', status: 409 }
@@ -744,6 +819,9 @@ export async function respondToInvitation(params: {
       if (!inv) return { error: 'دعوت‌نامه یافت نشد.', status: 404 }
       if (inv.phoneNumber !== normalizedPhone) {
         return { error: 'این دعوت‌نامه برای شماره همراه شما صادر نشده است.', status: 403 }
+      }
+      if (params.inviteToken && !verifyInviteTokenHash(params.inviteToken, inv.tokenHash)) {
+        return { error: 'توکن دعوت‌نامه نامعتبر است.', status: 403 }
       }
       if (inv.status !== 'PENDING') {
         return { error: 'این دعوت‌نامه دیگر فعال نیست.', status: 409 }

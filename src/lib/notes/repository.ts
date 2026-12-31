@@ -77,7 +77,7 @@ function canSeeNote(
   return note.visibility === 'BUSINESS_STAFF' || note.authorMemberId === member.id
 }
 
-function canEditNote(
+export function canEditNote(
   note: { visibility: NoteVisibilityValue; authorMemberId: string },
   member: BusinessMemberRecord,
 ): boolean {

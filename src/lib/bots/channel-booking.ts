@@ -7,12 +7,13 @@ import crypto from 'node:crypto'
 import { prisma } from '@/lib/prisma'
 import { isDatabaseReady } from '@/lib/auth/session-helpers'
 import {
-  acquirePgSlotAdvisoryLock,
+  acquirePgBookingLocks,
   addBooking,
+  buildBookingResourceLockKeys,
   hasOverlap,
   isBookingBlockingStatus,
   listAllBookingsInMemory,
-  withBookingSlotLock,
+  withBookingResourceLocks,
   type BookingRecord,
 } from '@/lib/bookings/store'
 import {
@@ -24,23 +25,16 @@ import {
   listStaffForBusiness,
 } from '@/lib/tenants/repository'
 import { listServicesForHost } from '@/lib/event-types/repository'
-import { resolveCandidateStaffIds } from '@/lib/scheduling/slots'
+import {
+  resolveValidTimeZone,
+  validateBookingWindowAndAvailability,
+} from '@/lib/scheduling/slots'
 import { formatJalali, normalizeDigits, toJalaliDisplay } from '@/lib/jalali/adapter'
 import { normalizeIranianPhone } from '@/lib/phone'
 import { notifyBookingConfirmed, notifyOwnerNewBooking } from '@/lib/notifications/booking-events'
 import { dispatchDomainEvent } from '@/lib/events/dispatcher'
 
 export type BotSourceChannel = 'TELEGRAM' | 'INSTAGRAM'
-
-function resolveValidTimeZone(tz?: string | null): string {
-  const candidate = tz?.trim() || 'Asia/Tehran'
-  try {
-    new Intl.DateTimeFormat('en-GB', { timeZone: candidate })
-    return candidate
-  } catch {
-    return 'Asia/Tehran'
-  }
-}
 
 function timeLabelInZone(date: Date, timeZone: string): string {
   return new Intl.DateTimeFormat('en-GB', {
@@ -165,21 +159,24 @@ export async function createBotChannelBooking(params: {
     }
   }
 
-  const nowMs = Date.now()
-  if (start.getTime() <= nowMs) {
-    return { ok: false, status: 400, error: 'امکان ثبت رزرو برای زمان گذشته وجود ندارد.' }
-  }
-
   const minLeadMinutes = Math.max(0, selectedService.bookingMinLead ?? 60)
-  if (start.getTime() < nowMs + minLeadMinutes * 60000) {
-    return {
-      ok: false,
-      status: 400,
-      error: `حداقل فاصلهٔ زمانی تا شروع نوبت ${minLeadMinutes} دقیقه است.`,
-    }
+  const availabilityCheck = await validateBookingWindowAndAvailability({
+    hostId: business.ownerId,
+    eventTypeId: selectedService.id,
+    businessId: business.id,
+    branchId: selectedService.branchId ?? null,
+    requestedStaffId: null,
+    start,
+    durationMinutes: selectedService.duration,
+    minLeadMinutes,
+    timeZone,
+  })
+  if (!availabilityCheck.ok) {
+    return { ok: false, status: availabilityCheck.status, error: availabilityCheck.error }
   }
 
-  const end = new Date(start.getTime() + selectedService.duration * 60000)
+  const end = availabilityCheck.end
+  const workingStaffIds = availabilityCheck.workingStaffIds
 
   const canonicalPhone = normalizeIranianPhone(params.attendeePhone)
   if (!canonicalPhone) {
@@ -189,17 +186,12 @@ export async function createBotChannelBooking(params: {
   const bufferedStart = new Date(start.getTime() - selectedService.bufferBeforeMin * 60000)
   const bufferedEnd = new Date(end.getTime() + selectedService.bufferAfterMin * 60000)
 
-  const candidateIds = await resolveCandidateStaffIds({
-    businessId: business.id,
-    branchId: selectedService.branchId ?? null,
+  const lockKeys = buildBookingResourceLockKeys({
     eventTypeId: selectedService.id,
-    requestedStaffId: null,
+    staffIds: workingStaffIds,
   })
 
-  // Unified lock namespace matching web POST /api/bookings so web and bot bookings serialize together (H1)
-  const lockKey = `booking:${selectedService.id}:${start.toISOString()}`
-
-  return withBookingSlotLock(lockKey, async () => {
+  return withBookingResourceLocks(lockKeys, async () => {
     const feePolicy: PlatformFeePolicyInput = {
       platformFeeRateBps: business.platformFeeRateBps,
       platformFeeExpiresAt: business.platformFeeExpiresAt,
@@ -220,13 +212,17 @@ export async function createBotChannelBooking(params: {
     const initialStatus = selectedService.requiresApproval ? 'PENDING_APPROVAL' : 'confirmed'
     const attendeeName = params.attendeeName?.trim() || 'مشتری ربات'
     const staffList = await listStaffForBusiness(business.id)
+    const candidateIds = workingStaffIds
 
     let assignedStaffId: string | null = null
     let assignedStaffName: string | null = null
 
     if (dbReady) {
       const txResult = await prisma.$transaction(async (tx) => {
-        await acquirePgSlotAdvisoryLock(tx, lockKey)
+        await acquirePgBookingLocks(tx, {
+          eventTypeId: selectedService.id,
+          staffIds: candidateIds,
+        })
 
         let pickedStaffId: string | null = null
         if (candidateIds.length > 0) {

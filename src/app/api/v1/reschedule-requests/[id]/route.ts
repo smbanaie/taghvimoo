@@ -7,14 +7,19 @@ import { isDatabaseReady } from '@/lib/auth/session-helpers'
 import { getSessionFromRequest } from '@/lib/auth/session'
 import { formatJalali, normalizeDigits, toJalaliDisplay } from '@/lib/jalali/adapter'
 import {
+  acquirePgBookingLocks,
+  buildBookingResourceLockKeys,
   getBookingByIdAnyHost,
   getRescheduleRequestInMemory,
   hasOverlap,
   updateBooking,
   updateRescheduleRequestInMemory,
+  withBookingResourceLocks,
 } from '@/lib/bookings/store'
+import { resolveEventType } from '@/lib/event-types/repository'
+import { validateBookingWindowAndAvailability } from '@/lib/scheduling/slots'
 import { notifyBookingRescheduled } from '@/lib/notifications/booking-events'
-import { isBranchScopedMember } from '@/lib/auth/capabilities'
+import { strictBranchMatch } from '@/lib/auth/capabilities'
 import { requireBusinessRole } from '@/lib/tenants/repository'
 import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
@@ -67,74 +72,136 @@ export async function PATCH(
           'STAFF',
         ])
       : null
-    const branchAllowed =
-      member &&
-      (!isBranchScopedMember(member) ||
-        !reqRow.booking.branchId ||
-        reqRow.booking.branchId === member.branchId)
-    const authorized = reqRow.booking.userId === session.id || Boolean(branchAllowed)
+    const memberAllowed =
+      Boolean(member) &&
+      strictBranchMatch(member!, reqRow.booking.branchId) &&
+      (member!.role !== 'STAFF' || reqRow.booking.staffMemberId === member!.id)
+    const authorized = reqRow.booking.userId === session.id || memberAllowed
 
     if (!authorized) {
       return NextResponse.json({ error: 'دسترسی غیرمجاز.' }, { status: 403 })
     }
 
+    if (reqRow.status !== 'PENDING') {
+      return NextResponse.json(
+        { error: 'این درخواست قبلاً تعیین تکلیف شده است.' },
+        { status: 409 },
+      )
+    }
+
     if (decision === 'DECLINE') {
-      await prisma.rescheduleRequest.update({
-        where: { id: params.id },
+      const claim = await prisma.rescheduleRequest.updateMany({
+        where: { id: params.id, status: 'PENDING' },
         data: { status: 'DECLINED' },
       })
+      if (claim.count === 0) {
+        return NextResponse.json(
+          { error: 'این درخواست هم‌زمان تغییر وضعیت داده است.' },
+          { status: 409 },
+        )
+      }
       if (reqRow.booking.businessId) {
         await dispatchDomainEvent({
           businessId: reqRow.booking.businessId,
           actorUserId: session.id,
           actorName: session.name ?? null,
           actorPhone: session.phoneNumber,
+          actorRole: member?.role,
           action: 'RESCHEDULE_DECLINED',
           entityType: 'RESCHEDULE_REQUEST',
           entityId: params.id,
           summaryFa: `رد درخواست جابه‌جایی زمان نوبت «${reqRow.booking.attendeeName}»`,
-          metadata: { bookingId: reqRow.bookingId },
+          metadata: { bookingId: reqRow.bookingId, branchId: reqRow.booking.branchId },
           ipAddress: extractRequestIp(req),
         })
       }
       return NextResponse.json({ success: true, status: 'DECLINED' })
     }
 
-    const conflict = await prisma.booking.findFirst({
-      where: {
-        id: { not: reqRow.bookingId },
-        ...(reqRow.booking.staffMemberId
-          ? { staffMemberId: reqRow.booking.staffMemberId }
-          : { eventTypeId: reqRow.booking.eventTypeId }),
-        status: { notIn: ['cancelled', 'rejected'] },
-        startTime: { lt: reqRow.proposedEndTime },
-        endTime: { gt: reqRow.proposedStartTime },
-      },
-      select: { id: true },
+    const durationMinutes = reqRow.booking.eventType?.duration ?? 30
+    const ownerRow = reqRow.booking.userId
+      ? await prisma.user.findUnique({
+          where: { id: reqRow.booking.userId },
+          select: { timezone: true },
+        })
+      : null
+
+    const avail = await validateBookingWindowAndAvailability({
+      hostId: reqRow.booking.userId || session.id,
+      eventTypeId: reqRow.booking.eventTypeId,
+      businessId: reqRow.booking.businessId,
+      branchId: reqRow.booking.branchId,
+      requestedStaffId: reqRow.booking.staffMemberId,
+      start: reqRow.proposedStartTime,
+      durationMinutes,
+      skipLeadCheck: true,
+      timeZone: ownerRow?.timezone,
     })
-    if (conflict) {
-      return NextResponse.json(
-        { error: 'ساعت پیشنهادی هم‌اکنون پر شده است.' },
-        { status: 409 },
-      )
+    if (!avail.ok) {
+      return NextResponse.json({ error: avail.error }, { status: avail.status })
     }
 
-    const nextJalali = formatJalali(toJalaliDisplay(reqRow.proposedStartTime))
-    await prisma.$transaction([
-      prisma.rescheduleRequest.update({
-        where: { id: params.id },
-        data: { status: 'APPROVED' },
+    const nextStart = avail.start
+    const nextEnd = avail.end
+    const nextJalali = formatJalali(toJalaliDisplay(nextStart))
+    const lockKeys = buildBookingResourceLockKeys({
+      eventTypeId: reqRow.booking.eventTypeId,
+      staffIds: [reqRow.booking.staffMemberId],
+    })
+
+    const txOutcome = await withBookingResourceLocks(lockKeys, () =>
+      prisma.$transaction(async (tx) => {
+        await acquirePgBookingLocks(tx, {
+          eventTypeId: reqRow.booking.eventTypeId,
+          staffIds: [reqRow.booking.staffMemberId],
+        })
+
+        const claim = await tx.rescheduleRequest.updateMany({
+          where: { id: params.id, status: 'PENDING' },
+          data: { status: 'APPROVED' },
+        })
+        if (claim.count === 0) {
+          return { error: 'این درخواست قبلاً تعیین تکلیف شده است.', status: 409 as const }
+        }
+
+        const conflict = await tx.booking.findFirst({
+          where: {
+            id: { not: reqRow.bookingId },
+            ...(reqRow.booking.staffMemberId
+              ? { staffMemberId: reqRow.booking.staffMemberId }
+              : { eventTypeId: reqRow.booking.eventTypeId }),
+            status: { notIn: ['cancelled', 'rejected'] },
+            startTime: { lt: nextEnd },
+            endTime: { gt: nextStart },
+          },
+          select: { id: true },
+        })
+        if (conflict) {
+          throw new Error('RESCHEDULE_CONFLICT')
+        }
+
+        await tx.booking.update({
+          where: { id: reqRow.bookingId },
+          data: {
+            startTime: nextStart,
+            endTime: nextEnd,
+            jalaliDateFa: nextJalali,
+            status: 'confirmed',
+          },
+        })
+
+        return { ok: true as const }
       }),
-      prisma.booking.update({
-        where: { id: reqRow.bookingId },
-        data: {
-          startTime: reqRow.proposedStartTime,
-          endTime: reqRow.proposedEndTime,
-          jalaliDateFa: nextJalali,
-          status: 'confirmed',
-        },
-      }),
-    ])
+    ).catch((err) => {
+      if (err instanceof Error && err.message === 'RESCHEDULE_CONFLICT') {
+        return { error: 'ساعت پیشنهادی هم‌اکنون پر شده است.', status: 409 as const }
+      }
+      throw err
+    })
+
+    if ('error' in txOutcome && txOutcome.error) {
+      return NextResponse.json({ error: txOutcome.error }, { status: txOutcome.status })
+    }
 
     const phone = normalizeDigits(reqRow.booking.attendeePhone)
       .replace(/^0/, '+98 ')
@@ -148,7 +215,7 @@ export async function PATCH(
       customerName: reqRow.booking.attendeeName,
       eventTitle: reqRow.booking.eventType?.titleFa || 'رویداد',
       jalaliDate: nextJalali,
-      timeLabel: timeLabel(reqRow.proposedStartTime),
+      timeLabel: timeLabel(nextStart),
       previousJalaliDate: reqRow.booking.jalaliDateFa || '',
       previousTimeLabel: timeLabel(reqRow.booking.startTime),
     })
@@ -159,11 +226,16 @@ export async function PATCH(
         actorUserId: session.id,
         actorName: session.name ?? null,
         actorPhone: session.phoneNumber,
+        actorRole: member?.role,
         action: 'RESCHEDULE_APPROVED',
         entityType: 'RESCHEDULE_REQUEST',
         entityId: params.id,
         summaryFa: `تایید درخواست جابه‌جایی زمان نوبت «${reqRow.booking.attendeeName}» به ${nextJalali}`,
-        metadata: { bookingId: reqRow.bookingId, nextJalaliDate: nextJalali },
+        metadata: {
+          bookingId: reqRow.bookingId,
+          branchId: reqRow.booking.branchId,
+          nextJalaliDate: nextJalali,
+        },
         ipAddress: extractRequestIp(req),
       })
     }
@@ -190,14 +262,20 @@ export async function PATCH(
         'STAFF',
       ])
     : null
-  const memBranchAllowed =
-    memActor &&
-    (!isBranchScopedMember(memActor) ||
-      !booking.branchId ||
-      booking.branchId === memActor.branchId)
-  const authorized = booking.hostId === session.id || Boolean(memBranchAllowed)
+  const memAllowed =
+    Boolean(memActor) &&
+    strictBranchMatch(memActor!, booking.branchId) &&
+    (memActor!.role !== 'STAFF' || booking.staffMemberId === memActor!.id)
+  const authorized = booking.hostId === session.id || memAllowed
   if (!authorized) {
     return NextResponse.json({ error: 'دسترسی غیرمجاز.' }, { status: 403 })
+  }
+
+  if (memReq.status !== 'PENDING') {
+    return NextResponse.json(
+      { error: 'این درخواست قبلاً تعیین تکلیف شده است.' },
+      { status: 409 },
+    )
   }
 
   if (decision === 'DECLINE') {
@@ -208,46 +286,78 @@ export async function PATCH(
         actorUserId: session.id,
         actorName: session.name ?? null,
         actorPhone: session.phoneNumber,
+        actorRole: memActor?.role,
         action: 'RESCHEDULE_DECLINED',
         entityType: 'RESCHEDULE_REQUEST',
         entityId: params.id,
         summaryFa: `رد درخواست جابه‌جایی زمان نوبت «${booking.attendeeName}»`,
-        metadata: { bookingId: booking.id },
+        metadata: { bookingId: booking.id, branchId: booking.branchId ?? null },
         ipAddress: extractRequestIp(req),
       })
     }
     return NextResponse.json({ success: true, status: 'DECLINED' })
   }
 
-  if (
-    hasOverlap(
-      booking.hostId,
-      booking.eventTypeId,
-      memReq.proposedStartTime,
-      memReq.proposedEndTime,
-      booking.id,
-      booking.staffMemberId,
-    )
-  ) {
-    return NextResponse.json(
-      { error: 'ساعت پیشنهادی هم‌اکنون پر شده است.' },
-      { status: 409 },
-    )
+  const evt = await resolveEventType(booking.eventTypeId, booking.hostId)
+  const durationMinutes =
+    evt?.durationMinutes ??
+    (Math.round((booking.endTime.getTime() - booking.startTime.getTime()) / 60000) || 30)
+
+  const avail = await validateBookingWindowAndAvailability({
+    hostId: booking.hostId,
+    eventTypeId: booking.eventTypeId,
+    businessId: booking.businessId ?? null,
+    branchId: booking.branchId ?? null,
+    requestedStaffId: booking.staffMemberId ?? null,
+    start: memReq.proposedStartTime,
+    durationMinutes,
+    skipLeadCheck: true,
+  })
+  if (!avail.ok) {
+    return NextResponse.json({ error: avail.error }, { status: avail.status })
   }
 
-  const nextJalali = formatJalali(toJalaliDisplay(memReq.proposedStartTime))
-  updateRescheduleRequestInMemory(params.id, { status: 'APPROVED' })
-  updateBooking(
-    booking.id,
-    booking.hostId,
-    {
-      startTime: memReq.proposedStartTime,
-      endTime: memReq.proposedEndTime,
-      jalaliDateFa: nextJalali,
-      status: 'confirmed',
-    },
-    true,
-  )
+  const lockKeys = buildBookingResourceLockKeys({
+    eventTypeId: booking.eventTypeId,
+    staffIds: [booking.staffMemberId],
+  })
+
+  const memOutcome = await withBookingResourceLocks(lockKeys, async () => {
+    const latest = getRescheduleRequestInMemory(params.id)
+    if (!latest || latest.status !== 'PENDING') {
+      return { error: 'این درخواست قبلاً تعیین تکلیف شده است.', status: 409 as const }
+    }
+    if (
+      hasOverlap(
+        booking.hostId,
+        booking.eventTypeId,
+        avail.start,
+        avail.end,
+        booking.id,
+        booking.staffMemberId,
+      )
+    ) {
+      return { error: 'ساعت پیشنهادی هم‌اکنون پر شده است.', status: 409 as const }
+    }
+    const nextJalali = formatJalali(toJalaliDisplay(avail.start))
+    updateRescheduleRequestInMemory(params.id, { status: 'APPROVED' })
+    updateBooking(
+      booking.id,
+      booking.hostId,
+      {
+        startTime: avail.start,
+        endTime: avail.end,
+        jalaliDateFa: nextJalali,
+        status: 'confirmed',
+      },
+      true,
+    )
+    return { nextJalali }
+  })
+
+  if ('error' in memOutcome && memOutcome.error) {
+    return NextResponse.json({ error: memOutcome.error }, { status: memOutcome.status })
+  }
 
   if (booking.businessId) {
     await dispatchDomainEvent({
@@ -255,14 +365,20 @@ export async function PATCH(
       actorUserId: session.id,
       actorName: session.name ?? null,
       actorPhone: session.phoneNumber,
+      actorRole: memActor?.role,
       action: 'RESCHEDULE_APPROVED',
       entityType: 'RESCHEDULE_REQUEST',
       entityId: params.id,
-      summaryFa: `تایید درخواست جابه‌جایی زمان نوبت «${booking.attendeeName}» به ${nextJalali}`,
-      metadata: { bookingId: booking.id, nextJalaliDate: nextJalali },
+      summaryFa: `تایید درخواست جابه‌جایی زمان نوبت «${booking.attendeeName}» به ${memOutcome.nextJalali}`,
+      metadata: {
+        bookingId: booking.id,
+        branchId: booking.branchId ?? null,
+        nextJalaliDate: memOutcome.nextJalali,
+      },
       ipAddress: extractRequestIp(req),
     })
   }
 
   return NextResponse.json({ success: true, status: 'APPROVED' })
 }
+

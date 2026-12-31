@@ -225,6 +225,17 @@ export function isBranchScopedMember(
   return Boolean(member.branchId)
 }
 
+export function strictBranchMatch(
+  member: Pick<BusinessMemberRecord, 'role' | 'branchId'>,
+  targetBranchId: string | null | undefined,
+): boolean {
+  if (!isBranchScopedMember(member)) return true
+  const actorBranch = member.branchId?.trim() || null
+  const targetBranch = targetBranchId?.trim() || null
+  if (!actorBranch || !targetBranch) return false
+  return actorBranch === targetBranch
+}
+
 export function resolveEffectiveBranchScope(
   member: Pick<BusinessMemberRecord, 'role' | 'branchId'>,
   requestedBranchId?: string | null,
@@ -233,13 +244,14 @@ export function resolveEffectiveBranchScope(
   if (!isBranchScopedMember(member)) {
     return { allowed: true, branchId: cleanRequested }
   }
-  if (!member.branchId) {
+  const actorBranch = member.branchId?.trim() || null
+  if (!actorBranch) {
     return { allowed: false, branchId: null }
   }
-  if (cleanRequested && cleanRequested !== member.branchId) {
-    return { allowed: false, branchId: member.branchId }
+  if (cleanRequested && cleanRequested !== actorBranch) {
+    return { allowed: false, branchId: actorBranch }
   }
-  return { allowed: true, branchId: member.branchId }
+  return { allowed: true, branchId: actorBranch }
 }
 
 /**
@@ -264,21 +276,24 @@ export function canActorGrantRole(params: {
 
   const cleanTargetBranch = params.targetBranchId?.trim() || null
 
-  if (params.targetRole === 'BRANCH_MANAGER' && !cleanTargetBranch) {
+  if (
+    (params.targetRole === 'BRANCH_MANAGER' || params.targetRole === 'OPERATOR') &&
+    !cleanTargetBranch
+  ) {
     return {
       allowed: false,
-      reason: 'برای تخصیص نقش مدیر شعبه، انتخاب شعبهٔ مشخص الزامی است.',
+      reason: 'برای تخصیص نقش مدیر شعبه یا اپراتور، انتخاب شعبهٔ مشخص الزامی است.',
     }
   }
 
   if (isBranchScopedMember(params.actor)) {
-    if (!params.actor.branchId) {
+    if (!params.actor.branchId?.trim()) {
       return {
         allowed: false,
         reason: 'حساب مدیریتی شما به هیچ شعبه‌ای متصل نیست و مجاز به افزودن عضو نمی‌باشد.',
       }
     }
-    if (cleanTargetBranch !== params.actor.branchId) {
+    if (!strictBranchMatch(params.actor, cleanTargetBranch)) {
       return {
         allowed: false,
         reason: 'مدیر شعبه فقط می‌تواند اعضا را در شعبهٔ تحت مدیریت خود اضافه کند.',
@@ -376,14 +391,14 @@ export function canActorManageMember(params: {
         isEscalationAttempt: true,
       }
     }
-    if (isBranchScopedMember(actor) && target.branchId !== actor.branchId) {
+    if (!strictBranchMatch(actor, target.branchId)) {
       return {
         allowed: false,
         reason: 'شما فقط مجاز به مدیریت اعضای شعبهٔ خود هستید.',
         isEscalationAttempt: true,
       }
     }
-    if (nextBranchId !== undefined && isBranchScopedMember(actor) && nextBranchId !== actor.branchId) {
+    if (nextBranchId !== undefined && !strictBranchMatch(actor, nextBranchId)) {
       return {
         allowed: false,
         reason: 'انتقال عضو به شعبهٔ دیگر خارج از محدودهٔ مجوز شماست.',
@@ -478,11 +493,13 @@ export function getDefaultHomeForRole(role: BusinessMemberRoleValue | null | und
 }
 
 export function canViewAuditEventForMember(
-  member: Pick<BusinessMemberRecord, 'role' | 'userId'>,
+  member: Pick<BusinessMemberRecord, 'role' | 'userId' | 'branchId'>,
   event: {
     action: string
     entityType: string
     actorUserId: string | null
+    branchId?: string | null
+    metadata?: Record<string, unknown> | null
   },
 ): boolean {
   if (hasCapability(member.role, 'audit.view_admin')) return true
@@ -502,6 +519,11 @@ export function canViewAuditEventForMember(
   if (member.role === 'STAFF') {
     return event.actorUserId === member.userId
   }
-  // BRANCH_MANAGER & OPERATOR see operational events (non-governance)
-  return hasCapability(member.role, 'activity.view_ops')
+  // BRANCH_MANAGER & OPERATOR see operational events scoped strictly to their branch
+  if (!hasCapability(member.role, 'activity.view_ops')) return false
+  const eventBranchId =
+    event.branchId ??
+    (typeof event.metadata?.branchId === 'string' ? event.metadata.branchId : null)
+  if (event.actorUserId === member.userId && !eventBranchId) return true
+  return strictBranchMatch(member, eventBranchId)
 }

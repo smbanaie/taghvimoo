@@ -11,7 +11,7 @@ import {
   findUserByTelegramChatIdInMemory,
   updateUserInMemory,
 } from '@/lib/auth/user-store'
-import { isBranchScopedMember } from '@/lib/auth/capabilities'
+import { strictBranchMatch } from '@/lib/auth/capabilities'
 import { getBookingByIdAnyHost, updateBooking } from '@/lib/bookings/store'
 import {
   getBusinessBySlug,
@@ -20,7 +20,13 @@ import {
 } from '@/lib/tenants/repository'
 import { listServicesForHost } from '@/lib/event-types/repository'
 import { dispatchDomainEvent } from '@/lib/events/dispatcher'
-import { rateLimit } from '@/lib/security/rate-limit'
+import { rateLimitAsync } from '@/lib/security/rate-limit'
+import {
+  consumeTelegramLinkCode,
+  isWebhookEventProcessed,
+  markWebhookEventProcessed,
+  storeTelegramLinkCode,
+} from './state'
 import { createBotChannelBooking } from './channel-booking'
 import { toPersianDigits } from '@/lib/jalali/adapter'
 
@@ -57,62 +63,21 @@ export interface TelegramActionReply {
 const LINK_CODE_TTL_MS = 10 * 60 * 1000
 const DEDUPE_TTL_MS = 60 * 60 * 1000
 
-interface LinkCodeEntry {
-  userId: string
-  expiresAt: number
-}
-
-const globalForTg = globalThis as unknown as {
-  __ttTelegramLinkCodes?: Map<string, LinkCodeEntry>
-  __ttTelegramSeenUpdates?: Map<number, number>
-}
-
-const linkCodesByHash: Map<string, LinkCodeEntry> =
-  globalForTg.__ttTelegramLinkCodes ?? (globalForTg.__ttTelegramLinkCodes = new Map())
-
-const seenUpdateIds: Map<number, number> =
-  globalForTg.__ttTelegramSeenUpdates ?? (globalForTg.__ttTelegramSeenUpdates = new Map())
-
 function hashLinkCode(code: string): string {
   return crypto.createHash('sha256').update(code.trim().toUpperCase()).digest('hex')
 }
 
-function pruneExpired(): void {
-  const now = Date.now()
-  linkCodesByHash.forEach((entry, hash) => {
-    if (entry.expiresAt <= now) linkCodesByHash.delete(hash)
-  })
-  seenUpdateIds.forEach((exp, id) => {
-    if (exp <= now) seenUpdateIds.delete(id)
-  })
-}
-
-function markUpdateSeen(updateId: number): boolean {
-  pruneExpired()
-  if (seenUpdateIds.has(updateId)) return false
-  seenUpdateIds.set(updateId, Date.now() + DEDUPE_TTL_MS)
-  if (seenUpdateIds.size > 5000) {
-    const oldest = seenUpdateIds.keys().next().value
-    if (oldest !== undefined) seenUpdateIds.delete(oldest)
-  }
-  return true
-}
-
 /**
  * Issues a single-use, 10-minute linking code for an authenticated web user (C1).
- * Stores only the SHA-256 hash and revokes any previous unconsumed code for that user.
+ * Stores only the SHA-256 hash in PostgreSQL (VerificationToken) or memory fallback
+ * and revokes any previous unconsumed code for that user.
  */
 export async function issueTelegramLinkCode(userId: string): Promise<{
   linkCode: string
   expiresAt: Date
 }> {
-  pruneExpired()
-  linkCodesByHash.forEach((entry, hash) => {
-    if (entry.userId === userId) linkCodesByHash.delete(hash)
-  })
   const linkCode = crypto.randomBytes(6).toString('hex').toUpperCase()
-  const expiresAt = new Date(Date.now() + LINK_CODE_TTL_MS)
-  linkCodesByHash.set(hashLinkCode(linkCode), { userId, expiresAt: expiresAt.getTime() })
+  const expiresAt = await storeTelegramLinkCode(userId, hashLinkCode(linkCode), LINK_CODE_TTL_MS)
   return { linkCode, expiresAt }
 }
 
@@ -136,7 +101,7 @@ export async function linkTelegramChatWithCode(
   chatId: string,
   rawCode: string,
 ): Promise<{ ok: boolean; userName?: string | null; error?: string }> {
-  const rl = rateLimit(`tg:link:${chatId}`, { windowMs: 10 * 60 * 1000, max: 10 })
+  const rl = await rateLimitAsync(`tg:link:${chatId}`, { windowMs: 10 * 60 * 1000, max: 10 })
   if (!rl.allowed) {
     return {
       ok: false,
@@ -153,20 +118,15 @@ export async function linkTelegramChatWithCode(
     }
   }
 
-  pruneExpired()
   const hash = hashLinkCode(normalized)
-  const entry = linkCodesByHash.get(hash)
-  if (!entry || entry.expiresAt <= Date.now()) {
-    linkCodesByHash.delete(hash)
+  const linkedUserId = await consumeTelegramLinkCode(hash)
+  if (!linkedUserId) {
     return { ok: false, error: 'کد اتصال نامعتبر یا منقضی شده است.' }
   }
 
-  // Consume code before binding to guarantee single-use semantics
-  linkCodesByHash.delete(hash)
-
   if (await isDatabaseReady()) {
     const [targetUser, chatOwner] = await Promise.all([
-      prisma.user.findUnique({ where: { id: entry.userId } }),
+      prisma.user.findUnique({ where: { id: linkedUserId } }),
       prisma.user.findFirst({ where: { telegramChatId: chatId }, select: { id: true } }),
     ])
     if (!targetUser) {
@@ -188,7 +148,7 @@ export async function linkTelegramChatWithCode(
     return { ok: true, userName: targetUser.name }
   }
 
-  const targetMem = findUserByIdInMemory(entry.userId)
+  const targetMem = findUserByIdInMemory(linkedUserId)
   if (!targetMem) {
     return { ok: false, error: 'حساب کاربری مرتبط با این کد یافت نشد.' }
   }
@@ -239,9 +199,25 @@ export async function handleTelegramUpdate(
   update: TelegramUpdate,
   appOrigin: string,
 ): Promise<TelegramActionReply> {
-  if (typeof update.update_id === 'number' && !markUpdateSeen(update.update_id)) {
+  const updateKey = typeof update.update_id === 'number' ? String(update.update_id) : null
+  if (updateKey && (await isWebhookEventProcessed('telegram', updateKey))) {
     return { handled: true, method: 'noop', text: '' }
   }
+
+  const reply = await processTelegramUpdateInner(update, appOrigin)
+
+  // Mark processed ONLY after successful completion so failures allow Telegram retries
+  if (updateKey) {
+    await markWebhookEventProcessed('telegram', updateKey, DEDUPE_TTL_MS)
+  }
+
+  return reply
+}
+
+async function processTelegramUpdateInner(
+  update: TelegramUpdate,
+  appOrigin: string,
+): Promise<TelegramActionReply> {
 
   // 1. Inline callback approval / rejection (branch-scoped RBAC + atomic transition)
   if (update.callback_query?.data) {
@@ -319,7 +295,7 @@ export async function handleTelegramUpdate(
           text: 'شما مجوز تایید یا رد این نوبت را ندارید.',
         }
       }
-      if (isBranchScopedMember(member) && bookingBranchId !== member.branchId) {
+      if (!strictBranchMatch(member, bookingBranchId)) {
         return {
           handled: true,
           method: 'sendMessage',
@@ -327,7 +303,7 @@ export async function handleTelegramUpdate(
           text: 'این نوبت خارج از شعبهٔ تحت مدیریت شماست.',
         }
       }
-      if (member.role === 'STAFF' && bookingStaffMemberId && bookingStaffMemberId !== member.id) {
+      if (member.role === 'STAFF' && bookingStaffMemberId !== member.id) {
         return {
           handled: true,
           method: 'sendMessage',
@@ -476,7 +452,7 @@ export async function handleTelegramUpdate(
   }
 
   if (text.startsWith('/book')) {
-    const rl = rateLimit(`tg:book:${chatId}`, { windowMs: 60 * 1000, max: 10 })
+    const rl = await rateLimitAsync(`tg:book:${chatId}`, { windowMs: 60 * 1000, max: 10 })
     if (!rl.allowed) {
       return {
         handled: true,

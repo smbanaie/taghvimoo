@@ -55,13 +55,17 @@ export async function PATCH(
     ipAddress: extractRequestIp(req),
   })
 
-  return NextResponse.json({
-    success: true,
-    invitation: {
-      ...result.invitation,
-      roleLabelFa: getRoleLabelFa(result.invitation.role),
+  return NextResponse.json(
+    {
+      success: true,
+      inviteToken: result.inviteToken,
+      invitation: {
+        ...result.invitation,
+        roleLabelFa: getRoleLabelFa(result.invitation.role),
+      },
     },
-  })
+    { headers: { 'Cache-Control': 'no-store' } },
+  )
 }
 
 export async function DELETE(
@@ -79,6 +83,21 @@ export async function DELETE(
     actorUserId: session.id,
   })
   if (result.error || !result.invitation) {
+    if (result.isEscalationAttempt) {
+      await dispatchDomainEvent({
+        businessId: params.id,
+        actorUserId: session.id,
+        actorName: session.name ?? null,
+        actorPhone: session.phoneNumber,
+        actorRole: result.actorRole,
+        action: 'SECURITY_ROLE_ESCALATION_DENIED',
+        entityType: 'INVITATION',
+        entityId: params.inviteId,
+        summaryFa: 'رد تلاش غیرمجاز برای لغو دعوت‌نامه',
+        metadata: { inviteId: params.inviteId },
+        ipAddress: extractRequestIp(req),
+      })
+    }
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
   }
 
