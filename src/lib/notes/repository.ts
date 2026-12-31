@@ -73,6 +73,7 @@ function canSeeNote(
   note: { visibility: NoteVisibilityValue; authorMemberId: string },
   member: BusinessMemberRecord,
 ): boolean {
+  if (member.role === 'OPERATOR') return note.visibility === 'BUSINESS_STAFF'
   return note.visibility === 'BUSINESS_STAFF' || note.authorMemberId === member.id
 }
 
@@ -80,6 +81,7 @@ function canEditNote(
   note: { visibility: NoteVisibilityValue; authorMemberId: string },
   member: BusinessMemberRecord,
 ): boolean {
+  if (member.role === 'OPERATOR') return note.visibility === 'BUSINESS_STAFF'
   if (note.authorMemberId === member.id) return true
   return note.visibility === 'BUSINESS_STAFF' && ADMIN_ROLES.has(member.role)
 }
@@ -508,9 +510,12 @@ export async function createClientNote(params: {
     return { error: 'متن یادداشت بیش از حد بلند است.', status: 400 }
   }
 
-  const visibility = params.visibility ?? 'AUTHOR_ONLY'
+  const visibility = params.visibility ?? (member.role === 'OPERATOR' ? 'BUSINESS_STAFF' : 'AUTHOR_ONLY')
   if (visibility !== 'AUTHOR_ONLY' && visibility !== 'BUSINESS_STAFF') {
     return { error: 'سطح دسترسی یادداشت نامعتبر است.', status: 400 }
+  }
+  if (member.role === 'OPERATOR' && visibility === 'AUTHOR_ONLY') {
+    return { error: 'اپراتور پذیرش فقط مجاز به ثبت یادداشت مشترک تیمی است.', status: 403 }
   }
   const colorTag = params.colorTag && COLOR_TAGS.has(params.colorTag) ? params.colorTag : null
   const checklist = (params.checklist ?? [])

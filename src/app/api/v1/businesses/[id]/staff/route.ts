@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { getSessionFromRequest } from '@/lib/auth/session'
+import { getRoleLabelFa, isBranchScopedMember } from '@/lib/auth/capabilities'
 import { listAvailabilityForMember } from '@/lib/availability/repository'
 import {
   addStaffMemberToBusiness,
@@ -16,7 +17,10 @@ const createStaffSchema = z.object({
   specialtyTitle: z.string().trim().max(120).optional(),
   bio: z.string().trim().max(600).optional(),
   branchId: z.string().trim().nullable().optional(),
-  role: z.enum(['ADMIN', 'BRANCH_MANAGER', 'STAFF']).optional().default('STAFF'),
+  role: z
+    .enum(['ADMIN', 'BRANCH_MANAGER', 'OPERATOR', 'STAFF'])
+    .optional()
+    .default('STAFF'),
   isBookable: z.boolean().optional().default(true),
 })
 
@@ -29,20 +33,29 @@ export async function GET(
     return NextResponse.json({ error: 'برای دسترسی باید وارد شوید.' }, { status: 401 })
   }
 
-  const member = await requireBusinessRole(params.id, session.id)
+  const member = await requireBusinessRole(params.id, session.id, [
+    'OWNER',
+    'ADMIN',
+    'BRANCH_MANAGER',
+  ])
   if (!member) {
     return NextResponse.json({ error: 'دسترسی غیرمجاز.' }, { status: 403 })
   }
 
-  const staff = await listStaffForBusiness(params.id)
+  const allStaff = await listStaffForBusiness(params.id)
+  const scopedStaff = isBranchScopedMember(member)
+    ? allStaff.filter((s) => s.branchId === member.branchId)
+    : allStaff
+
   const enriched = await Promise.all(
-    staff.map(async (s) => ({
+    scopedStaff.map(async (s) => ({
       ...s,
+      roleLabelFa: getRoleLabelFa(s.role),
       availability: await listAvailabilityForMember(s.id),
     })),
   )
 
-  return NextResponse.json({ staff: enriched })
+  return NextResponse.json({ staff: enriched, myRole: member.role, myBranchId: member.branchId })
 }
 
 export async function POST(
@@ -65,6 +78,23 @@ export async function POST(
 
   const result = await addStaffMemberToBusiness(params.id, session.id, parsed.data)
   if (result.error) {
+    if (result.isEscalationAttempt) {
+      await dispatchDomainEvent({
+        businessId: params.id,
+        actorUserId: session.id,
+        actorName: session.name ?? null,
+        actorPhone: session.phoneNumber,
+        actorRole: result.actorRole,
+        action: 'SECURITY_ROLE_ESCALATION_DENIED',
+        entityType: 'STAFF',
+        summaryFa: `رد تلاش غیرمجاز برای افزودن عضو با نقش ${getRoleLabelFa(parsed.data.role)}`,
+        metadata: {
+          attemptedRole: parsed.data.role,
+          branchId: parsed.data.branchId ?? null,
+        },
+        ipAddress: extractRequestIp(req),
+      })
+    }
     return NextResponse.json({ error: result.error }, { status: result.status || 400 })
   }
 
@@ -73,10 +103,11 @@ export async function POST(
     actorUserId: session.id,
     actorName: session.name ?? null,
     actorPhone: session.phoneNumber,
+    actorRole: result.actorRole,
     action: 'STAFF_ADDED',
     entityType: 'STAFF',
     entityId: result.member?.id ?? null,
-    summaryFa: `افزودن همکار جدید «${parsed.data.displayName}» با نقش ${parsed.data.role}`,
+    summaryFa: `افزودن همکار جدید «${parsed.data.displayName}» با نقش ${getRoleLabelFa(parsed.data.role)}`,
     metadata: { role: parsed.data.role, branchId: parsed.data.branchId ?? null },
     ipAddress: extractRequestIp(req),
   })

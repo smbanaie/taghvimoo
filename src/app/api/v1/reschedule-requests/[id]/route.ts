@@ -14,6 +14,7 @@ import {
   updateRescheduleRequestInMemory,
 } from '@/lib/bookings/store'
 import { notifyBookingRescheduled } from '@/lib/notifications/booking-events'
+import { isBranchScopedMember } from '@/lib/auth/capabilities'
 import { requireBusinessRole } from '@/lib/tenants/repository'
 import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
@@ -57,18 +58,21 @@ export async function PATCH(
       return NextResponse.json({ error: 'درخواست یافت نشد.' }, { status: 404 })
     }
 
-    const authorized =
-      reqRow.booking.userId === session.id ||
-      (reqRow.booking.businessId
-        ? Boolean(
-            await requireBusinessRole(reqRow.booking.businessId, session.id, [
-              'OWNER',
-              'ADMIN',
-              'BRANCH_MANAGER',
-              'STAFF',
-            ]),
-          )
-        : false)
+    const member = reqRow.booking.businessId
+      ? await requireBusinessRole(reqRow.booking.businessId, session.id, [
+          'OWNER',
+          'ADMIN',
+          'BRANCH_MANAGER',
+          'OPERATOR',
+          'STAFF',
+        ])
+      : null
+    const branchAllowed =
+      member &&
+      (!isBranchScopedMember(member) ||
+        !reqRow.booking.branchId ||
+        reqRow.booking.branchId === member.branchId)
+    const authorized = reqRow.booking.userId === session.id || Boolean(branchAllowed)
 
     if (!authorized) {
       return NextResponse.json({ error: 'دسترسی غیرمجاز.' }, { status: 403 })
@@ -177,18 +181,21 @@ export async function PATCH(
     return NextResponse.json({ error: 'نوبت مرتبط یافت نشد.' }, { status: 404 })
   }
 
-  const authorized =
-    booking.hostId === session.id ||
-    (booking.businessId
-      ? Boolean(
-          await requireBusinessRole(booking.businessId, session.id, [
-            'OWNER',
-            'ADMIN',
-            'BRANCH_MANAGER',
-            'STAFF',
-          ]),
-        )
-      : false)
+  const memActor = booking.businessId
+    ? await requireBusinessRole(booking.businessId, session.id, [
+        'OWNER',
+        'ADMIN',
+        'BRANCH_MANAGER',
+        'OPERATOR',
+        'STAFF',
+      ])
+    : null
+  const memBranchAllowed =
+    memActor &&
+    (!isBranchScopedMember(memActor) ||
+      !booking.branchId ||
+      booking.branchId === memActor.branchId)
+  const authorized = booking.hostId === session.id || Boolean(memBranchAllowed)
   if (!authorized) {
     return NextResponse.json({ error: 'دسترسی غیرمجاز.' }, { status: 403 })
   }

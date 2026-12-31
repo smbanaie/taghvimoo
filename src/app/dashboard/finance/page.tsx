@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowDownLeft, ArrowUpRight, Landmark, Percent, Wallet } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { useWorkspace } from '@/components/dashboard/workspace-context'
 import { formatJalali, toJalaliDisplay, toPersianDigits } from '@/lib/jalali/adapter'
 import { fa } from '@/lib/translations/fa'
 
@@ -100,6 +101,8 @@ export default function FinanceDashboardPage() {
     }
   }, [])
 
+  const { activeBusinessId } = useWorkspace()
+
   useEffect(() => {
     let active = true
     fetch('/api/v1/businesses', { credentials: 'include' })
@@ -109,8 +112,12 @@ export default function FinanceDashboardPage() {
         const list: BusinessItem[] = Array.isArray(data.businesses) ? data.businesses : []
         setBusinesses(list)
         if (list.length > 0) {
-          setSelectedBusinessId((prev) => prev || list[0].id)
-          loadFinance(list[0].id)
+          const preferred =
+            activeBusinessId && list.some((b) => b.id === activeBusinessId)
+              ? activeBusinessId
+              : list[0].id
+          setSelectedBusinessId(preferred)
+          loadFinance(preferred)
         }
       })
       .finally(() => {
@@ -119,7 +126,7 @@ export default function FinanceDashboardPage() {
     return () => {
       active = false
     }
-  }, [loadFinance])
+  }, [activeBusinessId, loadFinance])
 
   const handlePayoutSubmit = async (e: React.FormEvent) => {
     e.preventDefault()

@@ -11,6 +11,7 @@ import { listServicesForHost } from '@/lib/event-types/repository'
 import { getFinanceMemState } from '@/lib/finance/store'
 import { jalaliMonthName, toJalaliDisplay, toPersianDigits } from '@/lib/jalali/adapter'
 import { calculatePlatformFeeToman, resolveEffectivePlatformFeeBps } from '@/lib/ledger/fee'
+import { resolveEffectiveBranchScope } from '@/lib/auth/capabilities'
 import { getBusinessById, requireBusinessRole } from '@/lib/tenants/repository'
 import { getTenantMemState } from '@/lib/tenants/store'
 
@@ -171,6 +172,13 @@ export async function getBusinessMonthlyManagementReport(params: {
   if (!member) {
     return { error: 'دسترسی غیرمجاز به گزارش‌های ماهانه.', status: 403 as const }
   }
+
+  const scope = resolveEffectiveBranchScope(member, params.branchId)
+  if (!scope.allowed) {
+    return { error: 'شما فقط به گزارش شعبهٔ تحت مدیریت خود دسترسی دارید.', status: 403 as const }
+  }
+  const effectiveParams = { ...params, branchId: scope.branchId }
+  params = effectiveParams
 
   const monthsCount = Math.min(Math.max(params.months ?? 6, 1), 24)
   const [services, biz] = await Promise.all([

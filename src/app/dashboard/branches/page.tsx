@@ -4,10 +4,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { MapPin, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { useWorkspace } from '@/components/dashboard/workspace-context'
 import { IRAN_CITIES } from '@/lib/tenants/presets'
 import type { BranchRecord, BusinessRecord } from '@/lib/tenants/types'
 
 export default function BranchesPage() {
+  const { activeBusinessId } = useWorkspace()
   const [businesses, setBusinesses] = useState<BusinessRecord[]>([])
   const [selectedBizId, setSelectedBizId] = useState('')
   const [branches, setBranches] = useState<BranchRecord[]>([])
@@ -39,12 +41,16 @@ export default function BranchesPage() {
         const list = Array.isArray(data.businesses) ? data.businesses : []
         setBusinesses(list)
         if (list.length > 0) {
-          setSelectedBizId(list[0].id)
-          loadBranches(list[0].id)
+          const preferred =
+            activeBusinessId && list.some((b: BusinessRecord) => b.id === activeBusinessId)
+              ? activeBusinessId
+              : list[0].id
+          setSelectedBizId(preferred)
+          loadBranches(preferred)
         }
       })
       .finally(() => setLoading(false))
-  }, [loadBranches])
+  }, [activeBusinessId, loadBranches])
 
   const handleAddBranch = async (e: React.FormEvent) => {
     e.preventDefault()

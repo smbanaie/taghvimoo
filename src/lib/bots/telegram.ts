@@ -178,7 +178,7 @@ export async function handleTelegramUpdate(
       attendeeName = mem.attendeeName
     }
 
-    let actorRole: 'OWNER' | 'ADMIN' | 'BRANCH_MANAGER' | 'STAFF' = 'OWNER'
+    let actorRole: 'OWNER' | 'ADMIN' | 'BRANCH_MANAGER' | 'OPERATOR' | 'STAFF' = 'OWNER'
     if (bookingBusinessId) {
       const member = await requireBusinessRole(bookingBusinessId, actor.id)
       if (!member) {

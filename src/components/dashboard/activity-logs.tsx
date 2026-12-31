@@ -35,6 +35,7 @@ export interface ActivityLogItem {
 }
 
 export interface ActivityLogsProps {
+  businessId?: string
   initialBusinessId?: string
   compact?: boolean
   title?: string
@@ -43,6 +44,8 @@ export interface ActivityLogsProps {
   showInboxLink?: boolean
   showDateRangeFilter?: boolean
   enableRealtime?: boolean
+  onBusinessChange?: (businessId: string) => void
+  onAccessRevoked?: (reason?: string) => void
 }
 
 const ENTITY_OPTIONS = [
@@ -80,6 +83,7 @@ const ROLE_LABELS_FA: Record<string, string> = {
   OWNER: 'مالک',
   ADMIN: 'مدیر',
   BRANCH_MANAGER: 'مدیر شعبه',
+  OPERATOR: 'اپراتور / پذیرش',
   STAFF: 'متخصص',
   CUSTOMER: 'مشتری / کاربر',
   CHANNEL_BOT: 'ربات / کانال',
@@ -199,6 +203,7 @@ function matchesClientFilters(
 }
 
 export function ActivityLogs({
+  businessId,
   initialBusinessId = '',
   compact = false,
   title = fa.auditLogs.title,
@@ -207,9 +212,12 @@ export function ActivityLogs({
   showInboxLink = true,
   showDateRangeFilter = true,
   enableRealtime = true,
+  onBusinessChange,
+  onAccessRevoked,
 }: ActivityLogsProps) {
   const [businesses, setBusinesses] = useState<ActivityLogBusiness[]>([])
-  const [selectedBusinessId, setSelectedBusinessId] = useState(initialBusinessId)
+  const [selectedBusinessId, setSelectedBusinessId] = useState(businessId || initialBusinessId)
+  const prevBusinessIdPropRef = useRef<string | undefined>(businessId)
   const [entityType, setEntityType] = useState('')
   const [search, setSearch] = useState('')
   const [fromDate, setFromDate] = useState<Date | null>(null)
@@ -298,6 +306,21 @@ export function ActivityLogs({
   }, [])
 
   useEffect(() => {
+    if (businessId && businessId !== prevBusinessIdPropRef.current) {
+      prevBusinessIdPropRef.current = businessId
+      setSelectedBusinessId(businessId)
+    }
+  }, [businessId])
+
+  const handleBusinessSelect = useCallback(
+    (nextId: string) => {
+      setSelectedBusinessId(nextId)
+      onBusinessChange?.(nextId)
+    },
+    [onBusinessChange],
+  )
+
+  useEffect(() => {
     if (selectedBusinessId) {
       loadLogs(selectedBusinessId)
     }
@@ -322,10 +345,22 @@ export function ActivityLogs({
       try {
         const parsed = JSON.parse(msg.data) as {
           type?: string
+          reason?: string
           log?: ActivityLogItem
         }
         if (parsed.type === 'ready') {
           setLiveStatus('connected')
+          return
+        }
+        if (parsed.type === 'revoked') {
+          source.close()
+          setLiveEnabled(false)
+          setLiveStatus('paused')
+          setError(
+            parsed.reason ||
+              'دسترسی شما به جریان رویدادهای این کسب‌وکار لغو شده است.',
+          )
+          onAccessRevoked?.(parsed.reason)
           return
         }
         if (parsed.type === 'event' && parsed.log) {
@@ -360,7 +395,7 @@ export function ActivityLogs({
     return () => {
       source.close()
     }
-  }, [selectedBusinessId, entityType, liveEnabled, limit])
+  }, [selectedBusinessId, entityType, liveEnabled, limit, onAccessRevoked])
 
   const selectedBusinessName = useMemo(
     () => businesses.find((b) => b.id === selectedBusinessId)?.name || '',
@@ -415,7 +450,7 @@ export function ActivityLogs({
             )}
             <select
               value={selectedBusinessId}
-              onChange={(e) => setSelectedBusinessId(e.target.value)}
+              onChange={(e) => handleBusinessSelect(e.target.value)}
               className="field h-10 w-56 shrink-0"
               data-testid="audit-business-select"
               aria-label="انتخاب کسب‌وکار"
@@ -458,7 +493,7 @@ export function ActivityLogs({
             {!showHeader && (
               <select
                 value={selectedBusinessId}
-                onChange={(e) => setSelectedBusinessId(e.target.value)}
+                onChange={(e) => handleBusinessSelect(e.target.value)}
                 className="field h-8 w-44 shrink-0 text-xs"
                 data-testid="audit-business-select"
                 aria-label="انتخاب کسب‌وکار"

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Check, ClipboardList, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { JalaliDatePicker } from '@/components/ui/jalali-date-picker'
+import { useWorkspace } from '@/components/dashboard/workspace-context'
 import { fetchCurrentSession } from '@/lib/auth/session-client'
 import { toPersianDigits } from '@/lib/jalali/adapter'
 import type { SessionUser } from '@/lib/auth/session'
@@ -41,6 +42,7 @@ type Booking = {
 }
 
 export default function MyBookingsPage() {
+  const { activeBusinessId, allBusinessesMode, loadingWorkspaces } = useWorkspace()
   const [session, setSession] = useState<SessionUser | null>(null)
   const [bookings, setBookings] = useState<Booking[]>([])
   const [loading, setLoading] = useState(true)
@@ -59,7 +61,11 @@ export default function MyBookingsPage() {
 
   const loadBookings = useCallback(async () => {
     try {
-      const res = await fetch('/api/bookings', { credentials: 'include' })
+      const url =
+        !allBusinessesMode && activeBusinessId
+          ? `/api/bookings?businessId=${encodeURIComponent(activeBusinessId)}`
+          : '/api/bookings'
+      const res = await fetch(url, { credentials: 'include' })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'خطا در دریافت نوبت‌ها.')
       setBookings(Array.isArray(data.bookings) ? data.bookings : [])
@@ -69,18 +75,22 @@ export default function MyBookingsPage() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [activeBusinessId, allBusinessesMode])
 
   useEffect(() => {
     fetchCurrentSession().then((s) => {
       setSession(s)
       if (!s) {
         setLoading(false)
-        return
       }
-      loadBookings()
     })
-  }, [loadBookings])
+  }, [])
+
+  useEffect(() => {
+    if (session && !loadingWorkspaces) {
+      void loadBookings()
+    }
+  }, [session, loadingWorkspaces, loadBookings])
 
   if (loading || !session) return null
 

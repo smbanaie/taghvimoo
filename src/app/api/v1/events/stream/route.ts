@@ -14,7 +14,9 @@ import {
   eventDispatcher,
   toDomainEventEnvelope,
 } from '@/lib/events/dispatcher'
+import { canViewAuditEventForMember } from '@/lib/auth/capabilities'
 import { getBusinessById, requireBusinessRole } from '@/lib/tenants/repository'
+import type { BusinessMemberRecord } from '@/lib/tenants/types'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -59,6 +61,8 @@ export async function GET(req: NextRequest) {
   const entityType = sp.get('entityType')?.trim() || null
   const action = sp.get('action')?.trim() || null
 
+  let activeMember: BusinessMemberRecord | null = null
+
   if (scope === 'admin') {
     if (!isSuperAdminSession(session)) {
       return NextResponse.json(
@@ -77,6 +81,7 @@ export async function GET(req: NextRequest) {
       'OWNER',
       'ADMIN',
       'BRANCH_MANAGER',
+      'OPERATOR',
       'STAFF',
     ])
     if (!member) {
@@ -85,6 +90,7 @@ export async function GET(req: NextRequest) {
         { status: 403 },
       )
     }
+    activeMember = member
   }
 
   const encoder = new TextEncoder()
@@ -95,6 +101,9 @@ export async function GET(req: NextRequest) {
     if (businessId && record.businessId !== businessId) return false
     if (entityType && record.entityType !== entityType) return false
     if (action && record.action !== action) return false
+    if (scope !== 'admin' && activeMember && !canViewAuditEventForMember(activeMember, record)) {
+      return false
+    }
     return true
   }
 
@@ -172,6 +181,24 @@ export async function GET(req: NextRequest) {
               await emitRecord(item)
             }
           } else if (businessId) {
+            const freshMember = await requireBusinessRole(businessId, session.id, [
+              'OWNER',
+              'ADMIN',
+              'BRANCH_MANAGER',
+              'OPERATOR',
+              'STAFF',
+            ])
+            if (!freshMember) {
+              send({
+                type: 'revoked',
+                businessId,
+                reason: 'دسترسی شما به این کسب‌وکار لغو شده است.',
+              })
+              close()
+              return
+            }
+            activeMember = freshMember
+
             const res = await listBusinessAuditLogs({
               businessId,
               userId: session.id,
@@ -180,6 +207,15 @@ export async function GET(req: NextRequest) {
               fromDate: cursor,
               limit: 40,
             })
+            if (res.status === 403) {
+              send({
+                type: 'revoked',
+                businessId,
+                reason: 'دسترسی شما به رویدادهای این کسب‌وکار تغییر کرده است.',
+              })
+              close()
+              return
+            }
             const ordered = [...(res.logs ?? [])].reverse()
             for (const item of ordered) {
               if (item.createdAt > cursor) {

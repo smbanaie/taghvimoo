@@ -92,6 +92,8 @@ async function main() {
       requiresApprovalDefault: business.requiresApprovalDefault,
       allowCashPayment: business.allowCashPayment,
       allowOnlinePayment: business.allowOnlinePayment,
+      platformFeeRateBps: business.platformFeeRateBps ?? null,
+      platformFeeNote: business.platformFeeNote ?? null,
       createdAt: business.createdAt,
     }
     await prisma.business.upsert({
@@ -133,6 +135,8 @@ async function main() {
       avatarUrl: member.avatarUrl,
       isBookable: member.isBookable,
       isActive: member.isActive,
+      deactivatedAt: member.deactivatedAt ?? null,
+      deactivatedByMemberId: member.deactivatedByMemberId ?? null,
       createdAt: member.createdAt,
     }
     await prisma.businessMember.upsert({

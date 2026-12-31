@@ -11,6 +11,7 @@ import { isDatabaseReady } from '@/lib/auth/session-helpers'
 import { findUserByIdInMemory } from '@/lib/auth/user-store'
 import { getBookingByIdAnyHost } from '@/lib/bookings/store'
 import { formatJalali, toJalaliDisplay } from '@/lib/jalali/adapter'
+import { isBranchScopedMember } from '@/lib/auth/capabilities'
 import { getBusinessById, requireBusinessRole } from '@/lib/tenants/repository'
 import { fa } from '@/lib/translations/fa'
 import { getTenantMemState } from '@/lib/tenants/store'
@@ -126,6 +127,7 @@ const threadInclude = {
   booking: {
     select: {
       id: true,
+      branchId: true,
       startTime: true,
       status: true,
       jalaliDateFa: true,
@@ -327,10 +329,18 @@ export async function listThreadsForBusiness(params: {
   }
 
   const search = params.search?.trim().toLowerCase() || ''
+  const scopedBranchId = isBranchScopedMember(member) ? member.branchId : null
 
   if (!(await isDatabaseReady())) {
     const threads = Array.from(getChatMemState().threads.values())
-      .filter((t) => t.businessId === params.businessId)
+      .filter((t) => {
+        if (t.businessId !== params.businessId) return false
+        if (scopedBranchId && t.bookingId) {
+          const booking = getBookingByIdAnyHost(t.bookingId)
+          if (booking?.branchId && booking.branchId !== scopedBranchId) return false
+        }
+        return true
+      })
       .map(mapMemThread)
       .filter(
         (t) =>
@@ -345,6 +355,15 @@ export async function listThreadsForBusiness(params: {
   const rows = await prisma.chatThread.findMany({
     where: {
       businessId: params.businessId,
+      ...(scopedBranchId
+        ? {
+            OR: [
+              { bookingId: null },
+              { booking: { branchId: scopedBranchId } },
+              { booking: { branchId: null } },
+            ],
+          }
+        : {}),
       ...(search
         ? {
             customer: {
@@ -413,6 +432,12 @@ export async function getThreadDetail(params: {
     const member = memMember(thread.businessId, params.userId)
     const viewer = normalizeViewer(params.as, !!member, thread.customerId === params.userId)
     if (!viewer) return { error: 'دسترسی به این گفتگو مجاز نیست.', status: 403 }
+    if (viewer === 'STAFF' && member && isBranchScopedMember(member) && thread.bookingId) {
+      const booking = getBookingByIdAnyHost(thread.bookingId)
+      if (booking?.branchId && booking.branchId !== member.branchId) {
+        return { error: 'این گفتگو مربوط به شعبهٔ دیگری است.', status: 403 }
+      }
+    }
 
     const opposite: ChatSenderTypeValue = viewer === 'STAFF' ? 'CUSTOMER' : 'STAFF'
     const messages = Array.from(getChatMemState().messages.values())
@@ -457,6 +482,15 @@ export async function getThreadDetail(params: {
     thread.customerId === params.userId,
   )
   if (!viewer) return { error: 'دسترسی به این گفتگو مجاز نیست.', status: 403 }
+  if (
+    viewer === 'STAFF' &&
+    member &&
+    isBranchScopedMember(member) &&
+    thread.booking?.branchId &&
+    thread.booking.branchId !== member.branchId
+  ) {
+    return { error: 'این گفتگو مربوط به شعبهٔ دیگری است.', status: 403 }
+  }
 
   const opposite: ChatSenderTypeValue = viewer === 'STAFF' ? 'CUSTOMER' : 'STAFF'
   if (params.markRead !== false) {
@@ -504,6 +538,12 @@ export async function sendChatMessage(params: {
     const member = memMember(thread.businessId, params.userId)
     const viewer = normalizeViewer(params.as, !!member, thread.customerId === params.userId)
     if (!viewer) return { error: 'دسترسی به این گفتگو مجاز نیست.', status: 403 }
+    if (viewer === 'STAFF' && member && isBranchScopedMember(member) && thread.bookingId) {
+      const booking = getBookingByIdAnyHost(thread.bookingId)
+      if (booking?.branchId && booking.branchId !== member.branchId) {
+        return { error: 'این گفتگو مربوط به شعبهٔ دیگری است.', status: 403 }
+      }
+    }
 
     const message: ChatMessageMemoryRecord = {
       id: crypto.randomUUID(),
@@ -537,6 +577,15 @@ export async function sendChatMessage(params: {
   const member = await requireBusinessRole(thread.businessId, params.userId)
   const viewer = normalizeViewer(params.as, !!member, thread.customerId === params.userId)
   if (!viewer) return { error: 'دسترسی به این گفتگو مجاز نیست.', status: 403 }
+  if (
+    viewer === 'STAFF' &&
+    member &&
+    isBranchScopedMember(member) &&
+    thread.booking?.branchId &&
+    thread.booking.branchId !== member.branchId
+  ) {
+    return { error: 'این گفتگو مربوط به شعبهٔ دیگری است.', status: 403 }
+  }
 
   const created = await prisma.$transaction(async (tx) => {
     const message = await tx.chatMessage.create({
@@ -610,6 +659,12 @@ export async function markThreadRead(params: {
     const member = memMember(thread.businessId, params.userId)
     const viewer = normalizeViewer(params.as, !!member, thread.customerId === params.userId)
     if (!viewer) return { error: 'دسترسی به این گفتگو مجاز نیست.', status: 403 }
+    if (viewer === 'STAFF' && member && isBranchScopedMember(member) && thread.bookingId) {
+      const booking = getBookingByIdAnyHost(thread.bookingId)
+      if (booking?.branchId && booking.branchId !== member.branchId) {
+        return { error: 'این گفتگو مربوط به شعبهٔ دیگری است.', status: 403 }
+      }
+    }
     const opposite: ChatSenderTypeValue = viewer === 'STAFF' ? 'CUSTOMER' : 'STAFF'
     const now = new Date()
     for (const message of Array.from(getChatMemState().messages.values())) {
@@ -622,12 +677,26 @@ export async function markThreadRead(params: {
 
   const thread = await prisma.chatThread.findUnique({
     where: { id: params.threadId },
-    select: { id: true, businessId: true, customerId: true },
+    select: {
+      id: true,
+      businessId: true,
+      customerId: true,
+      booking: { select: { branchId: true } },
+    },
   })
   if (!thread) return { error: 'گفتگو یافت نشد.', status: 404 }
   const member = await requireBusinessRole(thread.businessId, params.userId)
   const viewer = normalizeViewer(params.as, !!member, thread.customerId === params.userId)
   if (!viewer) return { error: 'دسترسی به این گفتگو مجاز نیست.', status: 403 }
+  if (
+    viewer === 'STAFF' &&
+    member &&
+    isBranchScopedMember(member) &&
+    thread.booking?.branchId &&
+    thread.booking.branchId !== member.branchId
+  ) {
+    return { error: 'این گفتگو مربوط به شعبهٔ دیگری است.', status: 403 }
+  }
 
   const opposite: ChatSenderTypeValue = viewer === 'STAFF' ? 'CUSTOMER' : 'STAFF'
   await prisma.chatMessage.updateMany({

@@ -4,7 +4,18 @@
 
 export type HeaderTypeValue = 'CUSTOM' | 'PRESET'
 export type BusinessStatusValue = 'ACTIVE' | 'SUSPENDED'
-export type BusinessMemberRoleValue = 'OWNER' | 'ADMIN' | 'BRANCH_MANAGER' | 'STAFF'
+export type BusinessMemberRoleValue =
+  | 'OWNER'
+  | 'ADMIN'
+  | 'BRANCH_MANAGER'
+  | 'OPERATOR'
+  | 'STAFF'
+export type BusinessInvitationStatusValue =
+  | 'PENDING'
+  | 'ACCEPTED'
+  | 'DECLINED'
+  | 'REVOKED'
+  | 'EXPIRED'
 export type ServiceKindValue = 'APPOINTMENT' | 'GROUP_CLASS' | 'GYM_PASS'
 export type IntakeFieldTypeValue =
   | 'TEXT'
@@ -63,7 +74,31 @@ export interface BusinessMemberRecord {
   avatarUrl: string | null
   isBookable: boolean
   isActive: boolean
+  deactivatedAt?: Date | null
+  deactivatedByMemberId?: string | null
   createdAt: Date
+}
+
+export interface BusinessInvitationRecord {
+  id: string
+  businessId: string
+  businessName?: string
+  branchId: string | null
+  branchName?: string | null
+  phoneNumber: string
+  displayName: string
+  specialtyTitle: string
+  role: BusinessMemberRoleValue
+  isBookable: boolean
+  status: BusinessInvitationStatusValue
+  invitedByMemberId: string | null
+  invitedByName?: string | null
+  acceptedByUserId: string | null
+  expiresAt: Date
+  acceptedAt: Date | null
+  revokedAt: Date | null
+  createdAt: Date
+  updatedAt: Date
 }
 
 export interface IntakeFieldRecord {

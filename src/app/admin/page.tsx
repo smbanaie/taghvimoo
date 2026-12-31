@@ -115,6 +115,7 @@ const ADMIN_ROLE_LABELS_FA: Record<string, string> = {
   OWNER: 'مالک کسب‌وکار',
   ADMIN: 'مدیر کسب‌وکار',
   BRANCH_MANAGER: 'مدیر شعبه',
+  OPERATOR: 'اپراتور / پذیرش',
   STAFF: 'متخصص',
   CUSTOMER: 'مشتری / کاربر',
   CHANNEL_BOT: 'ربات / کانال',

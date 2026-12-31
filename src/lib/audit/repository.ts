@@ -11,6 +11,7 @@ import {
   listAllBusinessesForSuperAdmin,
   requireBusinessRole,
 } from '@/lib/tenants/repository'
+import { canViewAuditEventForMember } from '@/lib/auth/capabilities'
 import type { AuditActionType, AuditEntityType, BusinessAuditLogRecord } from './types'
 
 const globalForAudit = globalThis as unknown as {
@@ -165,6 +166,7 @@ export async function listBusinessAuditLogs(params: {
     'OWNER',
     'ADMIN',
     'BRANCH_MANAGER',
+    'OPERATOR',
     'STAFF',
   ])
   if (!member) {
@@ -177,6 +179,7 @@ export async function listBusinessAuditLogs(params: {
   if (!(await isDatabaseReady())) {
     const filtered = getAuditMemList().filter((item) => {
       if (item.businessId !== params.businessId) return false
+      if (!canViewAuditEventForMember(member, item)) return false
       if (params.entityType && item.entityType !== params.entityType) return false
       if (params.action && item.action !== params.action) return false
       if (params.fromDate && item.createdAt < params.fromDate) return false
@@ -228,17 +231,18 @@ export async function listBusinessAuditLogs(params: {
       : {}),
   }
 
-  const [rows, totalCount] = await Promise.all([
+  const isPrivileged = member.role === 'OWNER' || member.role === 'ADMIN'
+  const [rows, rawTotalCount] = await Promise.all([
     prisma.businessAuditLog.findMany({
       where,
       orderBy: { createdAt: 'desc' },
-      take: limit,
+      take: isPrivileged ? limit : Math.min(limit * 3, 500),
     }),
     prisma.businessAuditLog.count({ where }),
   ])
 
-  return {
-    logs: rows.map((r) => ({
+  const mapped = rows
+    .map((r) => ({
       id: r.id,
       businessId: r.businessId,
       actorUserId: r.actorUserId,
@@ -255,8 +259,12 @@ export async function listBusinessAuditLogs(params: {
           : null,
       ipAddress: r.ipAddress,
       createdAt: r.createdAt,
-    })),
-    totalCount,
+    }))
+    .filter((item) => canViewAuditEventForMember(member, item))
+
+  return {
+    logs: mapped.slice(0, limit),
+    totalCount: isPrivileged ? rawTotalCount : mapped.length,
     myRole: member.role,
   }
 }

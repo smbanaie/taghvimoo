@@ -16,6 +16,7 @@ import {
   notifyBookingConfirmed,
   notifyBookingRescheduled,
 } from '@/lib/notifications/booking-events'
+import { isBranchScopedMember } from '@/lib/auth/capabilities'
 import { requireBusinessRole } from '@/lib/tenants/repository'
 import { refundMembershipCredit } from '@/lib/finance/repository'
 import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
@@ -41,6 +42,8 @@ function timeLabel(date: Date): string {
 async function canManageBooking(params: {
   bookingHostId: string | null
   bookingBusinessId: string | null
+  bookingBranchId?: string | null
+  bookingStaffMemberId?: string | null
   sessionUserId: string
 }): Promise<boolean> {
   if (params.bookingHostId === params.sessionUserId) return true
@@ -48,9 +51,20 @@ async function canManageBooking(params: {
     const member = await requireBusinessRole(
       params.bookingBusinessId,
       params.sessionUserId,
-      ['OWNER', 'ADMIN', 'BRANCH_MANAGER', 'STAFF'],
+      ['OWNER', 'ADMIN', 'BRANCH_MANAGER', 'OPERATOR', 'STAFF'],
     )
-    return Boolean(member)
+    if (!member) return false
+    if (
+      isBranchScopedMember(member) &&
+      params.bookingBranchId &&
+      params.bookingBranchId !== member.branchId
+    ) {
+      return false
+    }
+    if (member.role === 'STAFF' && params.bookingStaffMemberId) {
+      return params.bookingStaffMemberId === member.id
+    }
+    return true
   }
   return false
 }
@@ -115,6 +129,8 @@ export async function PATCH(
           !(await canManageBooking({
             bookingHostId: existing.userId,
             bookingBusinessId: existing.businessId,
+            bookingBranchId: existing.branchId,
+            bookingStaffMemberId: existing.staffMemberId,
             sessionUserId: session.id,
           }))
         ) {
@@ -218,6 +234,8 @@ export async function PATCH(
         !(await canManageBooking({
           bookingHostId: existing.hostId,
           bookingBusinessId: existing.businessId ?? null,
+          bookingBranchId: existing.branchId ?? null,
+          bookingStaffMemberId: existing.staffMemberId ?? null,
           sessionUserId: session.id,
         }))
       ) {
@@ -335,6 +353,8 @@ export async function PATCH(
         ? await canManageBooking({
             bookingHostId: existing.userId,
             bookingBusinessId: existing.businessId,
+            bookingBranchId: existing.branchId,
+            bookingStaffMemberId: existing.staffMemberId,
             sessionUserId: session.id,
           })
         : false
@@ -433,6 +453,8 @@ export async function PATCH(
       ? await canManageBooking({
           bookingHostId: memExisting.hostId,
           bookingBusinessId: memExisting.businessId ?? null,
+          bookingBranchId: memExisting.branchId ?? null,
+          bookingStaffMemberId: memExisting.staffMemberId ?? null,
           sessionUserId: session.id,
         })
       : false

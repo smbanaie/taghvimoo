@@ -53,7 +53,7 @@ import type {
   ReferralRewardRecord,
 } from './types'
 
-const ADMIN_ROLES = ['OWNER', 'ADMIN', 'BRANCH_MANAGER'] as const
+const ADMIN_ROLES = ['OWNER', 'ADMIN'] as const
 
 export function isValidSheba(sheba: string): boolean {
   return /^IR\d{24}$/.test(sheba.replace(/\s+/g, '').toUpperCase())

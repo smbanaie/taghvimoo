@@ -19,6 +19,7 @@ This directory documents significant architectural, security, data-modeling, and
 | [0011](./0011-mobile-refresh-tokens-and-api-sdk.md) | Rotating JWT Refresh Tokens & Shared Typed API Client SDK | Accepted | 2026-12-02 |
 | [0012](./0012-sqlite-test-db-pg18-prod-audit-logs-and-monthly-reports.md) | Dual Database (SQLite Test / PostgreSQL 18 Prod), Business Audit Log & Monthly Reports | Accepted | 2026-12-02 |
 | [0013](./0013-per-business-platform-fee-overrides.md) | Per-Business Platform Fee Overrides & Discount Accounting | Accepted | 2026-12-03 |
+| [0014](./0014-centralized-rbac-operator-role-and-invitations.md) | Centralized RBAC Capability Matrix, `OPERATOR` Role & Verified Invitations | Accepted | 2026-12-31 |
 
 ---
 

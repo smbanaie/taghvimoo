@@ -28,8 +28,13 @@ import {
   Wallet,
 } from 'lucide-react'
 import { fetchCurrentSession, logoutClient } from '@/lib/auth/session-client'
+import { canAccessDashboardRoute } from '@/lib/auth/capabilities'
 import type { SessionUser } from '@/lib/auth/session'
 import { fa } from '@/lib/translations/fa'
+import { WorkspaceProvider, useWorkspace } from '@/components/dashboard/workspace-context'
+import { WorkspaceSwitcher } from '@/components/dashboard/workspace-switcher'
+import { PendingInvitesBanner } from '@/components/dashboard/pending-invites-banner'
+import { AccessDenied } from '@/components/dashboard/access-denied'
 
 const NAV = [
   { href: '/dashboard', label: 'داشبورد', icon: 'grid' },
@@ -98,69 +103,71 @@ function NavIcon({ name }: { name: string }) {
   }
 }
 
-export default function DashboardLayout({
+function DashboardShell({
+  session,
   children,
-}: Readonly<{ children: React.ReactNode }>) {
-  const [session, setSession] = useState<SessionUser | null>(null)
-  const [loading, setLoading] = useState(true)
+}: {
+  session: SessionUser
+  children: React.ReactNode
+}) {
   const pathname = usePathname()
   const router = useRouter()
-
-  useEffect(() => {
-    let active = true
-    fetchCurrentSession().then((user) => {
-      if (!active) return
-      if (!user) {
-        router.replace('/auth')
-        return
-      }
-      setSession(user)
-      setLoading(false)
-    })
-    return () => {
-      active = false
-    }
-  }, [router, pathname])
+  const { businesses, myRole, loadingWorkspaces } = useWorkspace()
 
   const handleLogout = async () => {
     await logoutClient()
     router.replace('/auth')
   }
 
-  if (loading || !session) return null
-
   const isActive = (href: string) =>
     href === '/dashboard' ? pathname === href : pathname.startsWith(href)
 
+  const hasAnyBusiness = businesses.length > 0
+  const baseNav = NAV.filter((item) => {
+    if (loadingWorkspaces) return true
+    if (!hasAnyBusiness) {
+      return (
+        item.href === '/dashboard' ||
+        item.href === '/dashboard/businesses' ||
+        item.href === '/dashboard/bookings' ||
+        item.href === '/dashboard/availability' ||
+        item.href === '/dashboard/referrals' ||
+        item.href === '/dashboard/profile' ||
+        item.href.startsWith('/settings/')
+      )
+    }
+    return canAccessDashboardRoute(item.href, myRole, { hasAnyBusiness })
+  })
+
   const navItems =
     session.platformRole === 'SUPER_ADMIN'
-      ? [...NAV, { href: '/admin', label: 'مدیریت کل', icon: 'admin' }]
-      : NAV
+      ? [...baseNav, { href: '/admin', label: 'مدیریت کل', icon: 'admin' }]
+      : baseNav
+
+  const routeAllowed =
+    loadingWorkspaces ||
+    session.platformRole === 'SUPER_ADMIN' ||
+    canAccessDashboardRoute(pathname, myRole, { hasAnyBusiness })
 
   return (
     <div className="min-h-screen bg-[#FAFAF8] text-right text-slate-900 rtl">
       {/* Mobile top bar */}
       <div className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/90 backdrop-blur md:hidden">
-        <div className="flex h-14 items-center justify-between px-4">
-          <a href="/" className="flex items-center gap-2">
+        <div className="flex h-14 items-center justify-between gap-2 px-4">
+          <a href="/" className="flex shrink-0 items-center gap-2">
             <span className="grid h-8 w-8 place-items-center rounded-lg bg-primary text-xs font-bold text-white">
               ت
             </span>
-            <span className="text-sm font-bold">
+            <span className="hidden text-sm font-bold sm:inline">
               time-table<span className="text-primary">.ir</span>
             </span>
           </a>
           <div className="flex items-center gap-2">
-            <a
-              href="/onboarding"
-              className="rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-semibold text-primary"
-            >
-              کسب‌وکار جدید
-            </a>
+            <WorkspaceSwitcher compact />
             <button
               type="button"
               onClick={handleLogout}
-              className="rounded-lg px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
+              className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
             >
               خروج
             </button>
@@ -185,7 +192,7 @@ export default function DashboardLayout({
 
       <div className="flex min-h-screen">
         <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-l border-slate-200/80 bg-white md:flex">
-          <div className="border-b border-slate-100 p-5">
+          <div className="space-y-3 border-b border-slate-100 p-4">
             <a href="/" className="flex items-center gap-2.5">
               <span className="grid h-9 w-9 place-items-center rounded-xl bg-primary text-sm font-bold text-white">
                 ت
@@ -194,7 +201,8 @@ export default function DashboardLayout({
                 time-table<span className="text-primary">.ir</span>
               </span>
             </a>
-            <p className="mt-3 truncate text-xs text-slate-500">
+            <WorkspaceSwitcher />
+            <p className="truncate text-[11px] text-slate-500">
               {session.name || <bdi>{session.phoneNumber}</bdi>}
             </p>
           </div>
@@ -243,9 +251,45 @@ export default function DashboardLayout({
         </aside>
 
         <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-10">
-          <div className="mx-auto w-full max-w-5xl">{children}</div>
+          <div className="mx-auto w-full max-w-5xl">
+            <PendingInvitesBanner />
+            {routeAllowed ? children : <AccessDenied />}
+          </div>
         </main>
       </div>
     </div>
+  )
+}
+
+export default function DashboardLayout({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
+  const [session, setSession] = useState<SessionUser | null>(null)
+  const [loading, setLoading] = useState(true)
+  const pathname = usePathname()
+  const router = useRouter()
+
+  useEffect(() => {
+    let active = true
+    fetchCurrentSession().then((user) => {
+      if (!active) return
+      if (!user) {
+        router.replace('/auth')
+        return
+      }
+      setSession(user)
+      setLoading(false)
+    })
+    return () => {
+      active = false
+    }
+  }, [router, pathname])
+
+  if (loading || !session) return null
+
+  return (
+    <WorkspaceProvider>
+      <DashboardShell session={session}>{children}</DashboardShell>
+    </WorkspaceProvider>
   )
 }

@@ -53,6 +53,7 @@ model User {
   notificationOutboxes NotificationOutbox[]
   inAppNotifications   InAppNotification[]
   actorAuditLogs       BusinessAuditLog[]       @relation("AuditActor")
+  acceptedInvitations  BusinessInvitation[]     @relation("InvitationAcceptedBy")
 }
 
 model RefreshToken {
@@ -119,6 +120,7 @@ model Business {
   clientNotes         ClientNote[]
   chatThreads         ChatThread[]
   auditLogs           BusinessAuditLog[]
+  invitations         BusinessInvitation[]
 
   @@index([ownerId])
   @@index([isPublic, status, createdAt])
@@ -147,6 +149,7 @@ model Branch {
   busyOverrides     BusyTime[]
   membershipPlans   MembershipPlan[]
   bookings          Booking[]
+  invitations       BusinessInvitation[]
 
   @@index([businessId, isActive])
   @@index([city, neighborhood])
@@ -165,20 +168,51 @@ model BusinessMember {
   specialtyTitle String?
   bio            String?
   avatarUrl      String?
-  isBookable     Boolean            @default(true)
-  isActive       Boolean            @default(true)
-  createdAt      DateTime           @default(now())
-  updatedAt      DateTime           @updatedAt
+  isBookable            Boolean            @default(true)
+  isActive              Boolean            @default(true)
+  deactivatedAt         DateTime?
+  deactivatedByMemberId String?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
 
   services          ServiceStaff[]
   availabilityRules Availability[]
   busyOverrides     BusyTime[]
-  assignedBookings  Booking[]      @relation("AssignedStaffBookings")
-  authoredNotes     ClientNote[]   @relation("AuthoredNotes")
+  assignedBookings  Booking[]            @relation("AssignedStaffBookings")
+  authoredNotes     ClientNote[]         @relation("AuthoredNotes")
+  sentInvitations   BusinessInvitation[] @relation("InvitationSender")
 
   @@unique([businessId, userId])
   @@index([businessId, isBookable, isActive])
   @@index([branchId])
+}
+
+model BusinessInvitation {
+  id                String                   @id @default(uuid())
+  businessId        String
+  business          Business                 @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branchId          String?
+  branch            Branch?                  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  phoneNumber       String
+  displayName       String
+  specialtyTitle    String?
+  role              String       @default("OPERATOR")
+  isBookable        Boolean                  @default(false)
+  tokenHash         String                   @unique
+  status            String @default("PENDING")
+  invitedByMemberId String?
+  invitedByMember   BusinessMember?          @relation("InvitationSender", fields: [invitedByMemberId], references: [id], onDelete: SetNull)
+  acceptedByUserId  String?
+  acceptedByUser    User?                    @relation("InvitationAcceptedBy", fields: [acceptedByUserId], references: [id], onDelete: SetNull)
+  expiresAt         DateTime
+  acceptedAt        DateTime?
+  revokedAt         DateTime?
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+
+  @@index([businessId, status, createdAt])
+  @@index([phoneNumber, status])
+  @@index([expiresAt])
 }
 
 model EventType {

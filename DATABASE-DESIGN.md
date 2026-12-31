@@ -53,9 +53,11 @@ erDiagram
     User ||--o{ InAppNotification : "receives"
     User ||--o{ NotificationOutbox : "queued delivery"
     User ||--o{ BusinessAuditLog : "performs actions"
+    User ||--o{ BusinessInvitation : "accepts invite"
 
     Business ||--o{ Branch : "has branches"
     Business ||--o{ BusinessMember : "has team"
+    Business ||--o{ BusinessInvitation : "invites members"
     Business ||--o{ EventType : "offers services"
     Business ||--o{ MembershipPlan : "defines gym plans"
     Business ||--o{ CustomerMembership : "tracks active passes"
@@ -69,6 +71,7 @@ erDiagram
     Business ||--o{ BusinessAuditLog : "records audit trail"
 
     Branch ||--o{ BusinessMember : "assigns staff"
+    Branch ||--o{ BusinessInvitation : "scopes invite"
     Branch ||--o{ EventType : "hosts service"
     Branch ||--o{ Booking : "serves booking"
 
@@ -77,6 +80,7 @@ erDiagram
     BusinessMember ||--o{ BusyTime : "blocked intervals"
     BusinessMember ||--o{ Booking : "serves 1:1 / class"
     BusinessMember ||--o{ ClientNote : "authors note"
+    BusinessMember ||--o{ BusinessInvitation : "sends invite"
 
     EventType ||--o{ ServiceStaff : "staffed by"
     EventType ||--o{ IntakeFormField : "requires intake"
@@ -98,7 +102,7 @@ erDiagram
 
 ---
 
-## 4. Schema Summary by Domain (29 Models, 24 Enums)
+## 4. Schema Summary by Domain (30 Models, 25 Enums)
 
 ### 4.1 Identity, Authentication & Referrals
 
@@ -115,7 +119,8 @@ erDiagram
 |---|---|---|---|
 | `Business` | Tenant workspace & public booking page (`/{slug}`) | `id` (PK), `ownerId`, `name`, `slug` (UNIQUE), `categoryId`, `description`, `headerType` (`HeaderType`), `headerImageUrl`, `presetThemeId`, `logoUrl`, `isPublic`, `status` (`BusinessStatus`), `requiresApprovalDefault`, `allowCashPayment`, `allowOnlinePayment`, `platformFeeRateBps` (default `100` = 1%), `platformFeeExpiresAt?`, `platformFeeNote?`. Indexes: `(ownerId)`, `(isPublic, status, createdAt)`, `(categoryId)` | `owner` -> `User` (`Cascade`); owns `Branch`, `BusinessMember`, `EventType`, `MembershipPlan`, `Booking`, `LedgerEntry`, `PayoutRequest`, `Coupon`, `ClientNote`, `ChatThread`, `BusinessAuditLog` |
 | `Branch` | Physical or virtual branch/location per business | `id` (PK), `businessId`, `name`, `city`, `neighborhood`, `address`, `latitude`, `longitude`, `phone`, `isDefault`, `isActive`. Indexes: `(businessId, isActive)`, `(city, neighborhood)` | `business` -> `Business` (`Cascade`) |
-| `BusinessMember` | Staff, branch managers, admins & owners | `id` (PK), `businessId`, `branchId?`, `userId`, `role` (`BusinessMemberRole`), `displayName`, `specialtyTitle`, `bio`, `avatarUrl`, `isBookable`, `isActive`. Constraints: `UNIQUE(businessId, userId)`. Indexes: `(businessId, isBookable, isActive)`, `(branchId)` | `business` -> `Business` (`Cascade`), `branch` -> `Branch` (`SetNull`), `user` -> `User` (`Cascade`) |
+| `BusinessMember` | Staff, operators, branch managers, admins & owners | `id` (PK), `businessId`, `branchId?`, `userId`, `role` (`BusinessMemberRole`), `displayName`, `specialtyTitle`, `bio`, `avatarUrl`, `isBookable`, `isActive`, `deactivatedAt?`, `deactivatedByMemberId?`. Constraints: `UNIQUE(businessId, userId)`. Indexes: `(businessId, isBookable, isActive)`, `(branchId)` | `business` -> `Business` (`Cascade`), `branch` -> `Branch` (`SetNull`), `user` -> `User` (`Cascade`) |
+| `BusinessInvitation` | Verified team invitations with hashed token & expiry | `id` (PK), `businessId`, `branchId?`, `phoneNumber`, `displayName`, `specialtyTitle?`, `role` (`BusinessMemberRole`, default `OPERATOR`), `isBookable`, `tokenHash` (UNIQUE), `status` (`BusinessInvitationStatus`), `invitedByMemberId?`, `acceptedByUserId?`, `expiresAt`, `acceptedAt?`, `revokedAt?`. Indexes: `(businessId, status, createdAt)`, `(phoneNumber, status)`, `(expiresAt)` | `business` -> `Business` (`Cascade`), `branch` -> `Branch` (`SetNull`), `invitedByMember` -> `BusinessMember` (`SetNull`), `acceptedByUser` -> `User` (`SetNull`) |
 | `EventType` | Services, group classes, or gym drop-in passes | `id` (PK), `userId`, `businessId?`, `branchId?`, `serviceKind` (`ServiceKind`), `title`, `titleFa`, `description`, `descriptionFa`, `duration`, `bufferBeforeMin`, `bufferAfterMin`, `capacity`, `priceToman`, `requiresApproval`, `allowCash`, `allowOnline`, `isActive`, `bookingMinLead`. Indexes: `(userId)`, `(businessId, isActive)`, `(isActive)` | `user` (`Cascade`), `business` (`Cascade`), `branch` (`SetNull`) |
 | `ServiceStaff` | Many-to-many join between `EventType` and `BusinessMember` | Composite PK `(serviceId, memberId)`. Index: `(memberId)` | `service` -> `EventType` (`Cascade`), `member` -> `BusinessMember` (`Cascade`) |
 | `IntakeFormField` | Dynamic pre-booking questions defined per service | `id` (PK), `serviceId`, `key`, `labelFa`, `fieldType` (`IntakeFieldType`), `optionsJson` (`Json?`), `isRequired`, `sortOrder`. Unique: `(serviceId, key)`. Index: `(serviceId, sortOrder)` | `service` -> `EventType` (`Cascade`) |
@@ -156,9 +161,9 @@ erDiagram
 
 ---
 
-## 5. Enumerations Reference (24 Enums)
+## 5. Enumerations Reference (25 Enums)
 
-- **Auth & Roles:** `PlatformRole` (`USER`, `SUPER_ADMIN`), `BusinessMemberRole` (`OWNER`, `ADMIN`, `BRANCH_MANAGER`, `STAFF`)
+- **Auth & Roles:** `PlatformRole` (`USER`, `SUPER_ADMIN`), `BusinessMemberRole` (`OWNER`, `ADMIN`, `BRANCH_MANAGER`, `OPERATOR`, `STAFF`), `BusinessInvitationStatus` (`PENDING`, `ACCEPTED`, `DECLINED`, `REVOKED`, `EXPIRED`)
 - **Business & Services:** `HeaderType` (`CUSTOM`, `PRESET`), `BusinessStatus` (`ACTIVE`, `SUSPENDED`), `ServiceKind` (`APPOINTMENT`, `GROUP_CLASS`, `GYM_PASS`), `IntakeFieldType` (`TEXT`, `TEXTAREA`, `NUMBER`, `SELECT`, `MULTI_SELECT`, `CHECKBOX`, `JALALI_DATE`, `FILE`)
 - **Memberships:** `BillingCycle` (`MONTHLY`, `QUARTERLY`, `SESSION_PACK`), `MembershipStatus` (`ACTIVE`, `EXPIRED`, `CANCELLED`)
 - **Bookings & Channels:** `SourceChannel` (`WEB`, `MOBILE_ANDROID`, `MOBILE_IOS`, `TELEGRAM`, `INSTAGRAM`), `RescheduleStatus` (`PENDING`, `APPROVED`, `DECLINED`)

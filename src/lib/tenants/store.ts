@@ -7,6 +7,7 @@ import { seedAvailabilityInMemory } from '@/lib/availability/store'
 import { registerSeededServiceInMemory } from '@/lib/event-types/store'
 import type {
   BranchRecord,
+  BusinessInvitationRecord,
   BusinessMemberRecord,
   BusinessRecord,
   IntakeFieldRecord,
@@ -17,6 +18,7 @@ interface TenantMemoryState {
   businesses: Map<string, BusinessRecord>
   branches: Map<string, BranchRecord>
   members: Map<string, BusinessMemberRecord>
+  invitations: Map<string, BusinessInvitationRecord>
   serviceStaff: Map<string, string[]> // serviceId -> memberId[]
   intakeFields: Map<string, IntakeFieldRecord[]> // serviceId -> IntakeFieldRecord[]
 }
@@ -32,11 +34,15 @@ function getState(): TenantMemoryState {
       businesses: new Map(),
       branches: new Map(),
       members: new Map(),
+      invitations: new Map(),
       serviceStaff: new Map(),
       intakeFields: new Map(),
     }
   }
   const state = globalForTenants.__ttTenantStore
+  if (!state.invitations) {
+    state.invitations = new Map()
+  }
   if (!state.seeded) {
     state.seeded = true
     seedSampleBusinesses(state)
@@ -141,6 +147,22 @@ function seedSampleBusinesses(state: TenantMemoryState): void {
     bio: 'اجرای دقیق فید، اسکین‌فید و مراقبت پوست',
     avatarUrl: null,
     isBookable: true,
+    isActive: true,
+    createdAt: t(4),
+  })
+  // Co-Admin partner inside Fereshteh salon (tests Multi-Admin governance)
+  state.members.set('staff-salon-partner', {
+    id: 'staff-salon-partner',
+    businessId: salonId,
+    branchId: null,
+    userId: 'seed-admin-salon-partner',
+    phoneNumber: '+989121112235',
+    role: 'ADMIN',
+    displayName: 'پریسا شاکری',
+    specialtyTitle: 'مدیر همکار و شریک تجاری',
+    bio: 'همراهی در مدیریت شعبه‌ها، مالی، پرسنل و برنامه‌ریزی نوبت‌ها',
+    avatarUrl: null,
+    isBookable: false,
     isActive: true,
     createdAt: t(4),
   })
@@ -277,6 +299,38 @@ function seedSampleBusinesses(state: TenantMemoryState): void {
     bio: 'ایمپلنت دیجیتال و جراحی‌های تخصصی لثه',
     avatarUrl: null,
     isBookable: true,
+    isActive: true,
+    createdAt: t(8),
+  })
+  // Branch Manager strictly scoped to Saadat-Abad branch
+  state.members.set('staff-dental-manager-saadat', {
+    id: 'staff-dental-manager-saadat',
+    businessId: dentalId,
+    branchId: dentalBranch1,
+    userId: 'seed-manager-dental-saadat',
+    phoneNumber: '+989123334457',
+    role: 'BRANCH_MANAGER',
+    displayName: 'مهرداد توکلی',
+    specialtyTitle: 'مدیر شعبهٔ سعادت‌آباد',
+    bio: 'مدیریت برنامهٔ روزانه و هماهنگی پزشکان شعبه سعادت‌آباد',
+    avatarUrl: null,
+    isBookable: false,
+    isActive: true,
+    createdAt: t(8),
+  })
+  // Receptionist / Operator strictly scoped to Saadat-Abad branch
+  state.members.set('staff-dental-operator-saadat', {
+    id: 'staff-dental-operator-saadat',
+    businessId: dentalId,
+    branchId: dentalBranch1,
+    userId: 'seed-operator-dental-saadat',
+    phoneNumber: '+989123334458',
+    role: 'OPERATOR',
+    displayName: 'یلدا فرهادی',
+    specialtyTitle: 'اپراتور پذیرش شعبهٔ سعادت‌آباد',
+    bio: 'ثبت نوبت حضوری و تلفنی، تایید مراجعان و پاسخ‌گویی صندوق پیام',
+    avatarUrl: null,
+    isBookable: false,
     isActive: true,
     createdAt: t(8),
   })
@@ -604,6 +658,85 @@ function seedSampleBusinesses(state: TenantMemoryState): void {
     createdAt: t(1),
   })
   state.serviceStaff.set(svcPriv, [privMember])
+
+  // 6. Second business owned by seed-owner-salon (Multi-Business Workspace Switching)
+  const salon2Id = 'biz-salon-niavaran'
+  state.businesses.set(salon2Id, {
+    id: salon2Id,
+    ownerId: 'seed-owner-salon',
+    name: 'آکادمی استایل نیاوران',
+    slug: 'niavaran-style-lab',
+    categoryId: 'salon',
+    description:
+      'کسب‌وکار دوم آرش رضایی جهت تست جابه‌جایی سریع میان چند کسب‌وکار با داشبورد یکپارچه.',
+    headerType: 'PRESET',
+    headerImageUrl: null,
+    presetThemeId: 'slate-minimal',
+    logoUrl: null,
+    isPublic: true,
+    status: 'ACTIVE',
+    requiresApprovalDefault: false,
+    allowCashPayment: true,
+    allowOnlinePayment: true,
+    platformFeeRateBps: 0,
+    platformFeeExpiresAt: null,
+    platformFeeNote: 'طرح معافیت تست چند کسب‌وکاری',
+    createdAt: t(1),
+    updatedAt: t(1),
+  })
+  const salon2Branch = 'br-salon2-main'
+  state.branches.set(salon2Branch, {
+    id: salon2Branch,
+    businessId: salon2Id,
+    name: 'شعبهٔ نیاوران',
+    city: 'تهران',
+    neighborhood: 'نیاوران',
+    address: 'تهران، نیاوران، مجتمع جم‌سنتر، طبقه ۲',
+    phone: '02126119900',
+    isDefault: true,
+    isActive: true,
+    createdAt: t(1),
+  })
+  const salon2Owner = 'staff-salon2-arash'
+  state.members.set(salon2Owner, {
+    id: salon2Owner,
+    businessId: salon2Id,
+    branchId: salon2Branch,
+    userId: 'seed-owner-salon',
+    phoneNumber: '+989121112233',
+    role: 'OWNER',
+    displayName: 'آرش رضایی',
+    specialtyTitle: 'موسس و مدیر آکادمی',
+    bio: 'مدیریت هم‌زمان فرشته و نیاوران از یک حساب کاربری',
+    avatarUrl: null,
+    isBookable: true,
+    isActive: true,
+    createdAt: t(1),
+  })
+  seedWeekHours('seed-owner-salon', salon2Id, salon2Branch, salon2Owner, '10:00', '19:00')
+  const svcSalon2 = 'svc-salon2-groom'
+  registerSeededServiceInMemory({
+    id: svcSalon2,
+    hostId: 'seed-owner-salon',
+    businessId: salon2Id,
+    branchId: salon2Branch,
+    serviceKind: 'APPOINTMENT',
+    title: 'Signature Grooming',
+    titleFa: 'پکیج گریم و استایل ویژه نیاوران',
+    description: 'خدمات اختصاصی اصلاح و مراقبت چهره در آکادمی نیاوران',
+    duration: 60,
+    bufferBeforeMin: 0,
+    bufferAfterMin: 15,
+    capacity: 1,
+    priceToman: 650000,
+    requiresApproval: false,
+    allowCash: true,
+    allowOnline: true,
+    isActive: true,
+    bookingMinLead: 60,
+    createdAt: t(1),
+  })
+  state.serviceStaff.set(svcSalon2, [salon2Owner])
 }
 
 export function getTenantMemState(): TenantMemoryState {

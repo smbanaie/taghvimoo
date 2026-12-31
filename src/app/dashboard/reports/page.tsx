@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { BarChart3, CalendarRange, Download, Percent, TrendingUp, UserPlus, XCircle } from 'lucide-react'
+import { useWorkspace } from '@/components/dashboard/workspace-context'
 import { JalaliDatePicker } from '@/components/ui/jalali-date-picker'
 import { formatJalali, toJalaliDisplay, toPersianDigits } from '@/lib/jalali/adapter'
 import { fa } from '@/lib/translations/fa'
@@ -197,6 +198,8 @@ export default function ReportsDashboardPage() {
     [buildMonthlyQuery, buildQuery],
   )
 
+  const { activeBusinessId } = useWorkspace()
+
   useEffect(() => {
     let active = true
     fetch('/api/v1/businesses', { credentials: 'include' })
@@ -206,8 +209,12 @@ export default function ReportsDashboardPage() {
         const list: BusinessItem[] = Array.isArray(data.businesses) ? data.businesses : []
         setBusinesses(list)
         if (list.length > 0) {
-          setSelectedBusinessId((prev) => prev || list[0].id)
-          loadFilters(list[0].id)
+          const preferred =
+            activeBusinessId && list.some((b) => b.id === activeBusinessId)
+              ? activeBusinessId
+              : list[0].id
+          setSelectedBusinessId(preferred)
+          loadFilters(preferred)
         }
       })
       .finally(() => {
@@ -216,7 +223,7 @@ export default function ReportsDashboardPage() {
     return () => {
       active = false
     }
-  }, [loadFilters])
+  }, [activeBusinessId, loadFilters])
 
   useEffect(() => {
     if (selectedBusinessId) {

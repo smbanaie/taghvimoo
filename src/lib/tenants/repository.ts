@@ -25,6 +25,15 @@ import type {
   PublicBusinessCard,
 } from './types'
 
+import {
+  ALL_BUSINESS_ROLES,
+  canActorGrantRole,
+  canActorManageMember,
+  getCapabilitiesForRole,
+  getRoleLabelFa,
+  type BusinessCapability,
+} from '@/lib/auth/capabilities'
+
 const STAFF_WRITE_ROLES = new Set<BusinessMemberRoleValue>(['OWNER', 'ADMIN', 'BRANCH_MANAGER'])
 const ADMIN_ROLES = new Set<BusinessMemberRoleValue>(['OWNER', 'ADMIN'])
 
@@ -106,7 +115,7 @@ export async function getMemberRoleInBusiness(
 export async function requireBusinessRole(
   businessId: string,
   userId: string,
-  allowedRoles: BusinessMemberRoleValue[] = ['OWNER', 'ADMIN', 'BRANCH_MANAGER', 'STAFF'],
+  allowedRoles: readonly BusinessMemberRoleValue[] = ALL_BUSINESS_ROLES,
 ): Promise<BusinessMemberRecord | null> {
   const member = await getMemberRoleInBusiness(businessId, userId)
   if (!member) return null
@@ -157,22 +166,41 @@ export async function listBusinessIdsForUser(
   return Array.from(ids)
 }
 
+export interface UserBusinessSummary extends BusinessRecord {
+  myRole: BusinessMemberRoleValue
+  roleLabelFa: string
+  myBranchId: string | null
+  myBranchName: string | null
+  myMemberId: string | null
+  capabilities: BusinessCapability[]
+}
+
 export async function listBusinessesForUser(
   userId: string,
-): Promise<Array<BusinessRecord & { myRole: BusinessMemberRoleValue }>> {
+): Promise<UserBusinessSummary[]> {
   const ids = await listBusinessIdsForUser(userId)
   if (ids.length === 0) return []
 
   if (!(await isDatabaseReady())) {
     const state = getTenantMemState()
-    const result: Array<BusinessRecord & { myRole: BusinessMemberRoleValue }> = []
+    const result: UserBusinessSummary[] = []
     for (const id of ids) {
       const b = state.businesses.get(id)
       if (!b) continue
       const member = Array.from(state.members.values()).find(
         (m) => m.businessId === id && m.userId === userId && m.isActive,
       )
-      result.push({ ...b, myRole: member?.role ?? 'OWNER' })
+      const myRole: BusinessMemberRoleValue = member?.role ?? 'OWNER'
+      const branch = member?.branchId ? state.branches.get(member.branchId) ?? null : null
+      result.push({
+        ...b,
+        myRole,
+        roleLabelFa: getRoleLabelFa(myRole),
+        myBranchId: member?.branchId ?? null,
+        myBranchName: branch?.name ?? null,
+        myMemberId: member?.id ?? null,
+        capabilities: getCapabilitiesForRole(myRole),
+      })
     }
     return result.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
   }
@@ -180,34 +208,46 @@ export async function listBusinessesForUser(
   const rows = await prisma.business.findMany({
     where: { id: { in: ids } },
     include: {
-      members: { where: { userId, isActive: true }, select: { role: true } },
+      members: {
+        where: { userId, isActive: true },
+        select: { id: true, role: true, branchId: true, branch: { select: { name: true } } },
+      },
     },
     orderBy: { createdAt: 'desc' },
   })
 
-  return rows.map((r) => ({
-    id: r.id,
-    ownerId: r.ownerId,
-    name: r.name,
-    slug: r.slug,
-    categoryId: r.categoryId || 'salon',
-    description: r.description || '',
-    headerType: (r.headerType as HeaderTypeValue) || 'PRESET',
-    headerImageUrl: r.headerImageUrl,
-    presetThemeId: r.presetThemeId || 'consulting-glass',
-    logoUrl: r.logoUrl,
-    isPublic: r.isPublic,
-    status: (r.status as BusinessStatusValue) || 'ACTIVE',
-    requiresApprovalDefault: r.requiresApprovalDefault,
-    allowCashPayment: r.allowCashPayment,
-    allowOnlinePayment: r.allowOnlinePayment,
-    platformFeeRateBps: r.platformFeeRateBps,
-    platformFeeExpiresAt: r.platformFeeExpiresAt,
-    platformFeeNote: r.platformFeeNote,
-    createdAt: r.createdAt,
-    updatedAt: r.updatedAt,
-    myRole: (r.members[0]?.role as BusinessMemberRoleValue) || 'OWNER',
-  }))
+  return rows.map((r) => {
+    const mem = r.members[0]
+    const myRole = (mem?.role as BusinessMemberRoleValue) || 'OWNER'
+    return {
+      id: r.id,
+      ownerId: r.ownerId,
+      name: r.name,
+      slug: r.slug,
+      categoryId: r.categoryId || 'salon',
+      description: r.description || '',
+      headerType: (r.headerType as HeaderTypeValue) || 'PRESET',
+      headerImageUrl: r.headerImageUrl,
+      presetThemeId: r.presetThemeId || 'consulting-glass',
+      logoUrl: r.logoUrl,
+      isPublic: r.isPublic,
+      status: (r.status as BusinessStatusValue) || 'ACTIVE',
+      requiresApprovalDefault: r.requiresApprovalDefault,
+      allowCashPayment: r.allowCashPayment,
+      allowOnlinePayment: r.allowOnlinePayment,
+      platformFeeRateBps: r.platformFeeRateBps,
+      platformFeeExpiresAt: r.platformFeeExpiresAt,
+      platformFeeNote: r.platformFeeNote,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      myRole,
+      roleLabelFa: getRoleLabelFa(myRole),
+      myBranchId: mem?.branchId ?? null,
+      myBranchName: mem?.branch?.name ?? null,
+      myMemberId: mem?.id ?? null,
+      capabilities: getCapabilitiesForRole(myRole),
+    }
+  })
 }
 
 export async function getBusinessBySlug(slug: string): Promise<BusinessRecord | null> {
@@ -810,6 +850,8 @@ export async function listStaffForBusiness(businessId: string): Promise<Business
     avatarUrl: r.avatarUrl,
     isBookable: r.isBookable,
     isActive: r.isActive,
+    deactivatedAt: r.deactivatedAt,
+    deactivatedByMemberId: r.deactivatedByMemberId,
     createdAt: r.createdAt,
   }))
 }
@@ -826,14 +868,39 @@ export async function addStaffMemberToBusiness(
     role?: BusinessMemberRoleValue
     isBookable?: boolean
   },
-): Promise<{ member?: BusinessMemberRecord; error?: string; status?: number }> {
+): Promise<{
+  member?: BusinessMemberRecord
+  error?: string
+  status?: number
+  isEscalationAttempt?: boolean
+  actorRole?: BusinessMemberRoleValue
+}> {
   const actor = await requireBusinessRole(
     businessId,
     actorUserId,
     Array.from(STAFF_WRITE_ROLES),
   )
   if (!actor) {
-    return { error: 'دسترسی غیرمجاز برای افزودن پرسنل.', status: 403 }
+    return {
+      error: 'دسترسی غیرمجاز برای افزودن پرسنل.',
+      status: 403,
+      isEscalationAttempt: true,
+    }
+  }
+
+  const targetRole: BusinessMemberRoleValue = input.role ?? 'STAFF'
+  const grantCheck = canActorGrantRole({
+    actor,
+    targetRole,
+    targetBranchId: input.branchId ?? null,
+  })
+  if (!grantCheck.allowed) {
+    return {
+      error: grantCheck.reason || 'شما مجوز تخصیص این سطح دسترسی را ندارید.',
+      status: 403,
+      isEscalationAttempt: true,
+      actorRole: actor.role,
+    }
   }
 
   const normalizedPhone = input.phoneNumber?.trim()
@@ -953,14 +1020,25 @@ export async function updateStaffMemberInBusiness(
       'displayName' | 'specialtyTitle' | 'bio' | 'branchId' | 'role' | 'isBookable' | 'isActive'
     >
   >,
-): Promise<{ member?: BusinessMemberRecord; error?: string; status?: number }> {
+): Promise<{
+  member?: BusinessMemberRecord
+  previousMember?: BusinessMemberRecord
+  actorRole?: BusinessMemberRoleValue
+  error?: string
+  status?: number
+  isEscalationAttempt?: boolean
+}> {
   const actor = await requireBusinessRole(
     businessId,
     actorUserId,
     Array.from(STAFF_WRITE_ROLES),
   )
   if (!actor) {
-    return { error: 'دسترسی غیرمجاز.', status: 403 }
+    return {
+      error: 'دسترسی غیرمجاز.',
+      status: 403,
+      isEscalationAttempt: true,
+    }
   }
 
   if (!(await isDatabaseReady())) {
@@ -969,39 +1047,279 @@ export async function updateStaffMemberInBusiness(
     if (!existing || existing.businessId !== businessId) {
       return { error: 'عضو یافت نشد.', status: 404 }
     }
-    const updated: BusinessMemberRecord = { ...existing, ...patch }
+
+    const perm = canActorManageMember({
+      actor,
+      target: existing,
+      nextRole: patch.role,
+      nextBranchId: patch.branchId,
+      nextIsActive: patch.isActive,
+    })
+    if (!perm.allowed) {
+      return {
+        error: perm.reason || 'دسترسی غیرمجاز.',
+        status: 403,
+        isEscalationAttempt: Boolean(perm.isEscalationAttempt),
+        actorRole: actor.role,
+      }
+    }
+
+    // Last-owner protection
+    const removesOwner =
+      existing.role === 'OWNER' &&
+      existing.isActive &&
+      ((patch.role !== undefined && patch.role !== 'OWNER') || patch.isActive === false)
+    if (removesOwner) {
+      const activeOwners = Array.from(state.members.values()).filter(
+        (m) => m.businessId === businessId && m.role === 'OWNER' && m.isActive,
+      )
+      if (activeOwners.length <= 1) {
+        return {
+          error:
+            'این کاربر تنها مالک فعال کسب‌وکار است. ابتدا مالکیت را به یک مدیر فعال منتقل کنید.',
+          status: 409,
+        }
+      }
+    }
+
+    const deactivationMeta =
+      patch.isActive === false && existing.isActive
+        ? { deactivatedAt: new Date(), deactivatedByMemberId: actor.id }
+        : patch.isActive === true && !existing.isActive
+          ? { deactivatedAt: null, deactivatedByMemberId: null }
+          : {}
+
+    const updated: BusinessMemberRecord = {
+      ...existing,
+      ...patch,
+      ...deactivationMeta,
+    }
     state.members.set(memberId, updated)
-    return { member: updated }
+    return { member: updated, previousMember: existing, actorRole: actor.role }
   }
 
-  const existing = await prisma.businessMember.findFirst({
-    where: { id: memberId, businessId },
-  })
-  if (!existing) return { error: 'عضو یافت نشد.', status: 404 }
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.businessMember.findFirst({
+      where: { id: memberId, businessId },
+      include: { user: { select: { phoneNumber: true } } },
+    })
+    if (!existing) return { error: 'عضو یافت نشد.', status: 404 }
 
-  const row = await prisma.businessMember.update({
-    where: { id: memberId },
-    data: patch,
-    include: { user: { select: { phoneNumber: true } } },
-  })
+    const prevRecord: BusinessMemberRecord = {
+      id: existing.id,
+      businessId: existing.businessId,
+      branchId: existing.branchId,
+      userId: existing.userId,
+      phoneNumber: existing.user.phoneNumber,
+      role: existing.role as BusinessMemberRoleValue,
+      displayName: existing.displayName,
+      specialtyTitle: existing.specialtyTitle || '',
+      bio: existing.bio || '',
+      avatarUrl: existing.avatarUrl,
+      isBookable: existing.isBookable,
+      isActive: existing.isActive,
+      deactivatedAt: existing.deactivatedAt,
+      deactivatedByMemberId: existing.deactivatedByMemberId,
+      createdAt: existing.createdAt,
+    }
 
-  return {
-    member: {
-      id: row.id,
-      businessId: row.businessId,
-      branchId: row.branchId,
-      userId: row.userId,
-      phoneNumber: row.user.phoneNumber,
-      role: row.role as BusinessMemberRoleValue,
-      displayName: row.displayName,
-      specialtyTitle: row.specialtyTitle || '',
-      bio: row.bio || '',
-      avatarUrl: row.avatarUrl,
-      isBookable: row.isBookable,
-      isActive: row.isActive,
-      createdAt: row.createdAt,
-    },
+    const perm = canActorManageMember({
+      actor,
+      target: prevRecord,
+      nextRole: patch.role,
+      nextBranchId: patch.branchId,
+      nextIsActive: patch.isActive,
+    })
+    if (!perm.allowed) {
+      return {
+        error: perm.reason || 'دسترسی غیرمجاز.',
+        status: 403,
+        isEscalationAttempt: Boolean(perm.isEscalationAttempt),
+        actorRole: actor.role,
+      }
+    }
+
+    const removesOwner =
+      prevRecord.role === 'OWNER' &&
+      prevRecord.isActive &&
+      ((patch.role !== undefined && patch.role !== 'OWNER') || patch.isActive === false)
+
+    if (removesOwner) {
+      const ownerCount = await tx.businessMember.count({
+        where: { businessId, role: 'OWNER', isActive: true },
+      })
+      if (ownerCount <= 1) {
+        return {
+          error:
+            'این کاربر تنها مالک فعال کسب‌وکار است. ابتدا مالکیت را به یک مدیر فعال منتقل کنید.',
+          status: 409,
+        }
+      }
+    }
+
+    const deactivationData =
+      patch.isActive === false && existing.isActive
+        ? { deactivatedAt: new Date(), deactivatedByMemberId: actor.id }
+        : patch.isActive === true && !existing.isActive
+          ? { deactivatedAt: null, deactivatedByMemberId: null }
+          : {}
+
+    const row = await tx.businessMember.update({
+      where: { id: memberId },
+      data: { ...patch, ...deactivationData },
+      include: { user: { select: { phoneNumber: true } } },
+    })
+
+    // Keep business.ownerId pointing to an active OWNER if the previous ownerId was demoted/deactivated
+    if (removesOwner) {
+      const nextOwner = await tx.businessMember.findFirst({
+        where: { businessId, role: 'OWNER', isActive: true },
+        orderBy: { createdAt: 'asc' },
+        select: { userId: true },
+      })
+      if (nextOwner) {
+        await tx.business.update({
+          where: { id: businessId },
+          data: { ownerId: nextOwner.userId },
+        })
+      }
+    }
+
+    return {
+      previousMember: prevRecord,
+      actorRole: actor.role,
+      member: {
+        id: row.id,
+        businessId: row.businessId,
+        branchId: row.branchId,
+        userId: row.userId,
+        phoneNumber: row.user.phoneNumber,
+        role: row.role as BusinessMemberRoleValue,
+        displayName: row.displayName,
+        specialtyTitle: row.specialtyTitle || '',
+        bio: row.bio || '',
+        avatarUrl: row.avatarUrl,
+        isBookable: row.isBookable,
+        isActive: row.isActive,
+        deactivatedAt: row.deactivatedAt,
+        deactivatedByMemberId: row.deactivatedByMemberId,
+        createdAt: row.createdAt,
+      },
+    }
+  })
+}
+
+export async function transferBusinessOwnership(params: {
+  businessId: string
+  actorUserId: string
+  targetMemberId: string
+  demotePreviousOwnerTo?: 'ADMIN' | 'OWNER'
+}): Promise<{
+  previousOwner?: BusinessMemberRecord
+  newOwner?: BusinessMemberRecord
+  error?: string
+  status?: number
+}> {
+  const actor = await requireBusinessRole(params.businessId, params.actorUserId, ['OWNER'])
+  if (!actor) {
+    return { error: 'فقط مالک کسب‌وکار مجاز به انتقال مالکیت است.', status: 403 }
   }
+  const demoteTo = params.demotePreviousOwnerTo ?? 'ADMIN'
+
+  if (!(await isDatabaseReady())) {
+    const state = getTenantMemState()
+    const biz = state.businesses.get(params.businessId)
+    if (!biz) return { error: 'کسب‌وکار یافت نشد.', status: 404 }
+    const target = state.members.get(params.targetMemberId)
+    if (!target || target.businessId !== params.businessId || !target.isActive) {
+      return { error: 'عضو مقصد فعال نیست یا به این کسب‌وکار تعلق ندارد.', status: 404 }
+    }
+    if (target.id === actor.id) {
+      return { error: 'نمی‌توانید مالکیت را به خودتان منتقل کنید.', status: 400 }
+    }
+    if (target.role !== 'ADMIN' && target.role !== 'OWNER') {
+      return { error: 'انتقال مالکیت فقط به یک مدیر (ادمین) فعال امکان‌پذیر است.', status: 400 }
+    }
+
+    const updatedTarget: BusinessMemberRecord = { ...target, role: 'OWNER' }
+    state.members.set(target.id, updatedTarget)
+    const actorMem = state.members.get(actor.id)
+    let updatedActor = actor
+    if (actorMem && demoteTo === 'ADMIN') {
+      updatedActor = { ...actorMem, role: 'ADMIN' }
+      state.members.set(actorMem.id, updatedActor)
+    }
+    state.businesses.set(params.businessId, {
+      ...biz,
+      ownerId: target.userId,
+      updatedAt: new Date(),
+    })
+    return { previousOwner: updatedActor, newOwner: updatedTarget }
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const target = await tx.businessMember.findFirst({
+      where: { id: params.targetMemberId, businessId: params.businessId, isActive: true },
+      include: { user: { select: { phoneNumber: true } } },
+    })
+    if (!target) {
+      return { error: 'عضو مقصد فعال نیست یا به این کسب‌وکار تعلق ندارد.', status: 404 }
+    }
+    if (target.userId === params.actorUserId) {
+      return { error: 'نمی‌توانید مالکیت را به خودتان منتقل کنید.', status: 400 }
+    }
+    if (target.role !== 'ADMIN' && target.role !== 'OWNER') {
+      return { error: 'انتقال مالکیت فقط به یک مدیر (ادمین) فعال امکان‌پذیر است.', status: 400 }
+    }
+
+    const updatedTarget = await tx.businessMember.update({
+      where: { id: target.id },
+      data: { role: 'OWNER' },
+      include: { user: { select: { phoneNumber: true } } },
+    })
+
+    const actorRow = await tx.businessMember.findFirst({
+      where: { businessId: params.businessId, userId: params.actorUserId, isActive: true },
+      include: { user: { select: { phoneNumber: true } } },
+    })
+
+    let updatedActorRow = actorRow
+    if (actorRow && demoteTo === 'ADMIN') {
+      updatedActorRow = await tx.businessMember.update({
+        where: { id: actorRow.id },
+        data: { role: 'ADMIN' },
+        include: { user: { select: { phoneNumber: true } } },
+      })
+    }
+
+    await tx.business.update({
+      where: { id: params.businessId },
+      data: { ownerId: target.userId },
+    })
+
+    const mapMember = (r: typeof updatedTarget): BusinessMemberRecord => ({
+      id: r.id,
+      businessId: r.businessId,
+      branchId: r.branchId,
+      userId: r.userId,
+      phoneNumber: r.user.phoneNumber,
+      role: r.role as BusinessMemberRoleValue,
+      displayName: r.displayName,
+      specialtyTitle: r.specialtyTitle || '',
+      bio: r.bio || '',
+      avatarUrl: r.avatarUrl,
+      isBookable: r.isBookable,
+      isActive: r.isActive,
+      deactivatedAt: r.deactivatedAt,
+      deactivatedByMemberId: r.deactivatedByMemberId,
+      createdAt: r.createdAt,
+    })
+
+    return {
+      newOwner: mapMember(updatedTarget),
+      previousOwner: updatedActorRow ? mapMember(updatedActorRow) : actor,
+    }
+  })
 }
 
 export async function getStaffIdsForService(serviceId: string): Promise<string[]> {

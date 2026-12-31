@@ -26,6 +26,7 @@ import {
   resolveEventType,
 } from '@/lib/event-types/repository'
 import { resolveCandidateStaffIds } from '@/lib/scheduling/slots'
+import { isBranchScopedMember } from '@/lib/auth/capabilities'
 import {
   getBusinessById,
   listBusinessIdsForUser,
@@ -222,15 +223,53 @@ export async function GET(req: NextRequest) {
 
   try {
     const filterBusinessId = req.nextUrl.searchParams.get('businessId')?.trim() || null
+    let scopedMember: Awaited<ReturnType<typeof requireBusinessRole>> = null
     if (filterBusinessId) {
-      const member = await requireBusinessRole(filterBusinessId, session.id)
-      if (!member) {
+      scopedMember = await requireBusinessRole(filterBusinessId, session.id)
+      if (!scopedMember) {
         return NextResponse.json({ error: 'دسترسی غیرمجاز.' }, { status: 403 })
       }
     }
 
     const businessIds = await listBusinessIdsForUser(session.id)
-    const rows = await loadBookings(session.id, businessIds, filterBusinessId)
+    let rows = await loadBookings(session.id, businessIds, filterBusinessId)
+
+    if (scopedMember) {
+      if (isBranchScopedMember(scopedMember)) {
+        rows = rows.filter(
+          ({ booking }) => !booking.branchId || booking.branchId === scopedMember?.branchId,
+        )
+      }
+      if (scopedMember.role === 'STAFF') {
+        rows = rows.filter(
+          ({ booking }) =>
+            booking.staffMemberId === scopedMember?.id || booking.hostId === session.id,
+        )
+      }
+    } else if (!filterBusinessId && businessIds.length > 0) {
+      // Cross-business list: enforce per-business branch/staff scope
+      type ActiveMember = NonNullable<Awaited<ReturnType<typeof requireBusinessRole>>>
+      const membershipMap = new Map<string, ActiveMember>()
+      await Promise.all(
+        businessIds.map(async (bid) => {
+          const m = await requireBusinessRole(bid, session.id)
+          if (m) membershipMap.set(bid, m)
+        }),
+      )
+      rows = rows.filter(({ booking }) => {
+        if (!booking.businessId) return booking.hostId === session.id
+        const m = membershipMap.get(booking.businessId)
+        if (!m) return booking.hostId === session.id
+        if (isBranchScopedMember(m) && booking.branchId && booking.branchId !== m.branchId) {
+          return false
+        }
+        if (m.role === 'STAFF') {
+          return booking.staffMemberId === m.id || booking.hostId === session.id
+        }
+        return true
+      })
+    }
+
     const now = new Date()
 
     const stats = {
