@@ -18,6 +18,7 @@ import {
   Users,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { useWorkspace } from '@/components/dashboard/workspace-context'
 import { formatJalali, toJalaliDisplay, toPersianDigits } from '@/lib/jalali/adapter'
 import { fa } from '@/lib/translations/fa'
 
@@ -86,6 +87,11 @@ function statusLabel(status: string): string {
   switch (status) {
     case 'confirmed':
       return 'تاییدشده'
+    case 'completed':
+      return 'انجام‌شده'
+    case 'no_show':
+      return 'عدم حضور'
+    case 'pending':
     case 'PENDING_APPROVAL':
       return 'در انتظار تایید'
     case 'cancelled':
@@ -97,9 +103,27 @@ function statusLabel(status: string): string {
   }
 }
 
+function statusBadgeClass(status: string): string {
+  switch (status) {
+    case 'cancelled':
+    case 'rejected':
+      return 'bg-rose-50 text-rose-700'
+    case 'no_show':
+    case 'pending':
+    case 'PENDING_APPROVAL':
+      return 'bg-amber-50 text-amber-800'
+    default:
+      return 'bg-emerald-50 text-emerald-700'
+  }
+}
+
 function ClientDossierContent({ clientKey }: { clientKey: string }) {
   const searchParams = useSearchParams()
   const businessId = searchParams.get('businessId') || ''
+  const { businesses, myRole } = useWorkspace()
+  const viewerRole =
+    businesses.find((b) => b.id === businessId)?.myRole ?? myRole
+  const isOperator = viewerRole === 'OPERATOR'
 
   const [client, setClient] = useState<ClientSummary | null>(null)
   const [bookings, setBookings] = useState<DossierBooking[]>([])
@@ -110,9 +134,17 @@ function ClientDossierContent({ clientKey }: { clientKey: string }) {
 
   const [title, setTitle] = useState('')
   const [content, setContent] = useState('')
-  const [visibility, setVisibility] = useState<Visibility>('AUTHOR_ONLY')
+  const [visibility, setVisibility] = useState<Visibility>(
+    isOperator ? 'BUSINESS_STAFF' : 'AUTHOR_ONLY',
+  )
   const [colorTag, setColorTag] = useState('slate')
   const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (isOperator && visibility === 'AUTHOR_ONLY') {
+      setVisibility('BUSINESS_STAFF')
+    }
+  }, [isOperator, visibility])
 
   const loadDossier = useCallback(async () => {
     if (!businessId) {
@@ -298,7 +330,9 @@ function ClientDossierContent({ clientKey }: { clientKey: string }) {
                   className="field"
                   data-testid="note-visibility-select"
                 >
-                  <option value="AUTHOR_ONLY">{fa.notes.visibilityAuthorOnly}</option>
+                  {!isOperator && (
+                    <option value="AUTHOR_ONLY">{fa.notes.visibilityAuthorOnly}</option>
+                  )}
                   <option value="BUSINESS_STAFF">{fa.notes.visibilityBusinessStaff}</option>
                 </select>
               </div>
@@ -437,11 +471,7 @@ function ClientDossierContent({ clientKey }: { clientKey: string }) {
                       {booking.serviceTitle}
                     </p>
                     <span
-                      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                        booking.status === 'cancelled' || booking.status === 'rejected'
-                          ? 'bg-rose-50 text-rose-700'
-                          : 'bg-emerald-50 text-emerald-700'
-                      }`}
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${statusBadgeClass(booking.status)}`}
                     >
                       {statusLabel(booking.status)}
                     </span>

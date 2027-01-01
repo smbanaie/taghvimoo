@@ -260,6 +260,7 @@ model Business {
   platformFeeRateBps      Int            @default(100) // 100 bps = 1.00%, 0 = free
   platformFeeExpiresAt    DateTime?
   platformFeeNote         String?
+  accessPasscodeHash      String?
   createdAt               DateTime       @default(now())
   updatedAt               DateTime       @updatedAt
 
@@ -396,6 +397,8 @@ model EventType {
   allowOnline      Boolean     @default(true)
   isActive         Boolean     @default(true)
   bookingMinLead   Int         @default(60) // minutes
+  meetingUrl       String?
+  depositPercent   Int         @default(0) // 0 = full price, 1..99 = deposit %
   createdAt        DateTime    @default(now())
 
   bookings         Booking[]
@@ -552,6 +555,9 @@ model Booking {
   customerMembershipId String?
   customerMembership   CustomerMembership? @relation(fields: [customerMembershipId], references: [id], onDelete: SetNull)
   jalaliDateFa         String? // display-only Jalali string
+  meetingUrl           String?
+  checkedInAt          DateTime?
+  bookingOrigin        String? // 'WALK_IN' | 'PHONE' | 'STAFF' | 'ONLINE'
   notes                String?
   rejectionReason      String?
   createdAt            DateTime            @default(now())

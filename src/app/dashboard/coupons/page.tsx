@@ -6,12 +6,8 @@ import { Plus, Power, Ticket } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { JalaliDatePicker } from '@/components/ui/jalali-date-picker'
 import { toPersianDigits } from '@/lib/jalali/adapter'
+import { useWorkspace } from '@/components/dashboard/workspace-context'
 import { fa } from '@/lib/translations/fa'
-
-interface BusinessItem {
-  id: string
-  name: string
-}
 
 interface CouponItem {
   id: string
@@ -31,10 +27,13 @@ function formatNum(n: number): string {
 }
 
 export default function CouponsDashboardPage() {
-  const [businesses, setBusinesses] = useState<BusinessItem[]>([])
-  const [selectedBusinessId, setSelectedBusinessId] = useState('')
+  const { businesses, activeBusinessId, setActiveBusinessId, loadingWorkspaces } = useWorkspace()
+  const selectedBusinessId =
+    activeBusinessId && businesses.some((b) => b.id === activeBusinessId)
+      ? activeBusinessId
+      : businesses[0]?.id || ''
   const [coupons, setCoupons] = useState<CouponItem[]>([])
-  const [loading, setLoading] = useState(true)
+  const loading = loadingWorkspaces
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -58,18 +57,11 @@ export default function CouponsDashboardPage() {
   }, [])
 
   useEffect(() => {
-    fetch('/api/v1/businesses', { credentials: 'include' })
-      .then((r) => r.json())
-      .then((data) => {
-        const list: BusinessItem[] = Array.isArray(data.businesses) ? data.businesses : []
-        setBusinesses(list)
-        if (list.length > 0) {
-          setSelectedBusinessId(list[0].id)
-          loadCoupons(list[0].id)
-        }
-      })
-      .finally(() => setLoading(false))
-  }, [loadCoupons])
+    setCoupons([])
+    if (selectedBusinessId) {
+      void loadCoupons(selectedBusinessId)
+    }
+  }, [selectedBusinessId, loadCoupons])
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -136,8 +128,7 @@ export default function CouponsDashboardPage() {
           <select
             value={selectedBusinessId}
             onChange={(e) => {
-              setSelectedBusinessId(e.target.value)
-              loadCoupons(e.target.value)
+              setActiveBusinessId(e.target.value)
             }}
             className="field max-w-xs"
             data-testid="coupons-business-select"

@@ -4,15 +4,11 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { MessageSquareText, Search, UserRound } from 'lucide-react'
+import { Download, MessageSquareText, Search, UserRound } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { formatJalali, toJalaliDisplay, toPersianDigits } from '@/lib/jalali/adapter'
+import { useWorkspace } from '@/components/dashboard/workspace-context'
 import { fa } from '@/lib/translations/fa'
-
-interface BusinessItem {
-  id: string
-  name: string
-}
 
 interface ClientItem {
   key: string
@@ -49,11 +45,14 @@ function formatDate(iso: string | null): string {
 }
 
 export default function ClientsDashboardPage() {
-  const [businesses, setBusinesses] = useState<BusinessItem[]>([])
-  const [selectedBusinessId, setSelectedBusinessId] = useState('')
+  const { businesses, activeBusinessId, setActiveBusinessId, loadingWorkspaces } = useWorkspace()
+  const selectedBusinessId =
+    activeBusinessId && businesses.some((b) => b.id === activeBusinessId)
+      ? activeBusinessId
+      : businesses[0]?.id || ''
   const [clients, setClients] = useState<ClientItem[]>([])
   const [search, setSearch] = useState('')
-  const [loading, setLoading] = useState(true)
+  const loading = loadingWorkspaces
   const [error, setError] = useState<string | null>(null)
 
   const loadClients = useCallback(async (businessId: string, query: string) => {
@@ -74,23 +73,39 @@ export default function ClientsDashboardPage() {
   }, [])
 
   useEffect(() => {
-    fetch('/api/v1/businesses', { credentials: 'include' })
-      .then((r) => r.json())
-      .then((data) => {
-        const list: BusinessItem[] = Array.isArray(data.businesses) ? data.businesses : []
-        setBusinesses(list)
-        if (list.length > 0) {
-          setSelectedBusinessId(list[0].id)
-          return loadClients(list[0].id, '')
-        }
-        return undefined
-      })
-      .finally(() => setLoading(false))
-  }, [loadClients])
+    setClients([])
+    setSearch('')
+    if (selectedBusinessId) {
+      void loadClients(selectedBusinessId, '')
+    }
+  }, [selectedBusinessId, loadClients])
 
   const handleSearch = (event: React.FormEvent) => {
     event.preventDefault()
     loadClients(selectedBusinessId, search)
+  }
+
+  const handleExportCsv = () => {
+    const csvCell = (val: unknown) => {
+      const s = String(val ?? '')
+      const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s
+      return `"${safe.replace(/"/g, '""')}"`
+    }
+    const header = ['نام مشتری', 'شماره همراه', 'تعداد نوبت', 'جمع پرداخت (تومان)', 'تعداد یادداشت', 'آخرین مراجعه']
+    const rows = clients.map((c) =>
+      [c.name, c.phone, c.bookingsCount, c.totalPaidToman, c.notesCount, formatDate(c.lastBookingAt)]
+        .map(csvCell)
+        .join(','),
+    )
+    const blob = new Blob(['\ufeff' + [header.map(csvCell).join(','), ...rows].join('\n')], {
+      type: 'text/csv;charset=utf-8;',
+    })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'clients.csv'
+    a.click()
+    URL.revokeObjectURL(url)
   }
 
   if (loading) {
@@ -105,23 +120,36 @@ export default function ClientsDashboardPage() {
           <h1 className="mt-2 text-2xl font-bold text-slate-900">{fa.clients.title}</h1>
           <p className="mt-1 max-w-2xl text-sm text-slate-500">{fa.clients.subtitle}</p>
         </div>
-        {businesses.length > 0 && (
-          <select
-            value={selectedBusinessId}
-            onChange={(e) => {
-              setSelectedBusinessId(e.target.value)
-              loadClients(e.target.value, search)
-            }}
-            className="field max-w-xs"
-            data-testid="clients-business-select"
-          >
-            {businesses.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {clients.length > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleExportCsv}
+              data-testid="export-clients-csv"
+            >
+              <Download className="ml-1.5 h-3.5 w-3.5" aria-hidden />
+              خروجی CSV
+            </Button>
+          )}
+          {businesses.length > 0 && (
+            <select
+              value={selectedBusinessId}
+              onChange={(e) => {
+                setActiveBusinessId(e.target.value)
+              }}
+              className="field max-w-xs"
+              data-testid="clients-business-select"
+            >
+              {businesses.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
       </div>
 
       {error && (

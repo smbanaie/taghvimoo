@@ -44,6 +44,7 @@ export interface BusinessRecord {
   platformFeeRateBps: number
   platformFeeExpiresAt: Date | null
   platformFeeNote: string | null
+  accessPasscodeHash?: string | null
   createdAt: Date
   updatedAt: Date
 }

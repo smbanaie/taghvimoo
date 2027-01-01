@@ -2,16 +2,11 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Dumbbell, Plus, Power } from 'lucide-react'
+import { Dumbbell, Plus, Power, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { toPersianDigits } from '@/lib/jalali/adapter'
+import { useWorkspace } from '@/components/dashboard/workspace-context'
 import { fa } from '@/lib/translations/fa'
-
-interface BusinessItem {
-  id: string
-  name: string
-  slug: string
-}
 
 interface PlanItem {
   id: string
@@ -35,10 +30,13 @@ function cycleLabel(c: PlanItem['billingCycle']): string {
 }
 
 export default function MembershipsDashboardPage() {
-  const [businesses, setBusinesses] = useState<BusinessItem[]>([])
-  const [selectedBusinessId, setSelectedBusinessId] = useState('')
+  const { businesses, activeBusinessId, setActiveBusinessId, loadingWorkspaces } = useWorkspace()
+  const selectedBusinessId =
+    activeBusinessId && businesses.some((b) => b.id === activeBusinessId)
+      ? activeBusinessId
+      : businesses[0]?.id || ''
   const [plans, setPlans] = useState<PlanItem[]>([])
-  const [loading, setLoading] = useState(true)
+  const loading = loadingWorkspaces
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -59,18 +57,11 @@ export default function MembershipsDashboardPage() {
   }, [])
 
   useEffect(() => {
-    fetch('/api/v1/businesses', { credentials: 'include' })
-      .then((r) => r.json())
-      .then((data) => {
-        const list: BusinessItem[] = Array.isArray(data.businesses) ? data.businesses : []
-        setBusinesses(list)
-        if (list.length > 0) {
-          setSelectedBusinessId(list[0].id)
-          loadPlans(list[0].id)
-        }
-      })
-      .finally(() => setLoading(false))
-  }, [loadPlans])
+    setPlans([])
+    if (selectedBusinessId) {
+      void loadPlans(selectedBusinessId)
+    }
+  }, [selectedBusinessId, loadPlans])
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -120,6 +111,22 @@ export default function MembershipsDashboardPage() {
     }
   }
 
+  const handleDelete = async (plan: PlanItem) => {
+    setError(null)
+    setNotice(null)
+    const res = await fetch(
+      `/api/v1/memberships/plans?planId=${encodeURIComponent(plan.id)}`,
+      { method: 'DELETE', credentials: 'include' },
+    )
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      setError(data.error || 'خطا در حذف پلن.')
+      return
+    }
+    setNotice('پلن عضویت حذف شد.')
+    loadPlans(selectedBusinessId)
+  }
+
   if (loading) {
     return <div className="surface p-8 text-center text-sm text-slate-500">در حال بارگذاری...</div>
   }
@@ -136,8 +143,7 @@ export default function MembershipsDashboardPage() {
           <select
             value={selectedBusinessId}
             onChange={(e) => {
-              setSelectedBusinessId(e.target.value)
-              loadPlans(e.target.value)
+              setActiveBusinessId(e.target.value)
             }}
             className="field max-w-xs"
             data-testid="memberships-business-select"
@@ -286,6 +292,16 @@ export default function MembershipsDashboardPage() {
                     >
                       <Power className="ml-1 h-3.5 w-3.5" aria-hidden />
                       {p.isActive ? 'فعال' : 'غیرفعال'}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleDelete(p)}
+                      title="حذف پلن"
+                      data-testid="delete-membership-plan-btn"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-red-600" aria-hidden />
                     </Button>
                   </div>
                 </div>

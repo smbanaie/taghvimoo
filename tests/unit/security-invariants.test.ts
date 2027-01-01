@@ -287,7 +287,7 @@ describe('H3 — IP sanitization & async rate limiter', () => {
     const req = new Request('http://localhost/api/test', {
       headers: { 'x-forwarded-for': 'evil, 203.0.113.5, 10.0.0.1' },
     })
-    assert.equal(getClientIp(req), '203.0.113.5')
+    assert.equal(getClientIp(req), '10.0.0.1')
 
     const prevHops = process.env.TRUSTED_PROXY_HOPS
     process.env.TRUSTED_PROXY_HOPS = '2'
@@ -305,5 +305,52 @@ describe('H3 — IP sanitization & async rate limiter', () => {
     assert.equal(r1.allowed, true)
     assert.equal(r2.allowed, true)
     assert.equal(r3.allowed, false)
+  })
+})
+
+describe('Vertical workflows — Private passcode & BusyTime holiday blocking', () => {
+  it('hashes and verifies private business passcodes without storing plaintext', async () => {
+    const { hashAccessPasscode, verifyAccessPasscode } = await import('@/lib/tenants/passcode')
+    const hash = hashAccessPasscode('exec-2027')
+    assert.notEqual(hash, 'exec-2027')
+    assert.equal(hash.includes(':'), true)
+    assert.equal(verifyAccessPasscode('exec-2027', hash), true)
+    assert.equal(verifyAccessPasscode('wrong-pass', hash), false)
+    assert.equal(verifyAccessPasscode(null, hash), false)
+  })
+
+  it('blocks slots overlapping holiday or staff leave BusyTime records', async () => {
+    const { isIntervalBlockedByBusyTimes } = await import('@/lib/availability/busy-times')
+    const blocks = [
+      {
+        id: 'b1',
+        userId: 'u1',
+        businessId: 'biz1',
+        branchId: null,
+        memberId: 'm1',
+        startAt: new Date('2027-01-10T06:30:00Z'),
+        endAt: new Date('2027-01-10T10:30:00Z'),
+        reason: 'مرخصی',
+        isFullDay: false,
+      },
+    ]
+    assert.equal(
+      isIntervalBlockedByBusyTimes(
+        blocks,
+        new Date('2027-01-10T07:00:00Z'),
+        new Date('2027-01-10T07:30:00Z'),
+        { memberId: 'm1' },
+      ),
+      true,
+    )
+    assert.equal(
+      isIntervalBlockedByBusyTimes(
+        blocks,
+        new Date('2027-01-10T07:00:00Z'),
+        new Date('2027-01-10T07:30:00Z'),
+        { memberId: 'm2' },
+      ),
+      false,
+    )
   })
 })

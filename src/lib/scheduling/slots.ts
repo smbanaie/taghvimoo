@@ -8,6 +8,10 @@ import {
   listAvailabilityForHost,
   listAvailabilityForMember,
 } from '@/lib/availability/repository'
+import {
+  isIntervalBlockedByBusyTimes,
+  listBusyTimes,
+} from '@/lib/availability/busy-times'
 import { isBookingBlockingStatus, listAllBookingsInMemory } from '@/lib/bookings/store'
 import { getIranianWeekdayIndex } from '@/lib/jalali/adapter'
 import { getStaffIdsForService, listStaffForBusiness } from '@/lib/tenants/repository'
@@ -250,10 +254,20 @@ export async function validateBookingWindowAndAvailability(params: {
   }
 
   const hostFallbackRules = await listAvailabilityForHost(hostId)
+  const busyTimes = await listBusyTimes({
+    businessId: businessId ?? null,
+    userId: businessId ? null : hostId,
+    branchId: branchId ?? null,
+    from: start,
+    to: end,
+  })
 
   if (businessId && candidateStaffIds.length > 0) {
     const workingStaffIds: string[] = []
     for (const memberId of candidateStaffIds) {
+      if (isIntervalBlockedByBusyTimes(busyTimes, start, end, { memberId, branchId: branchId ?? null })) {
+        continue
+      }
       const memberRules = await listAvailabilityForMember(memberId)
       const sourceRules = memberRules.length > 0 ? memberRules : hostFallbackRules
       let ranges = sourceRules
@@ -274,7 +288,7 @@ export async function validateBookingWindowAndAvailability(params: {
       return {
         ok: false,
         status: 400,
-        error: 'زمان انتخاب‌شده خارج از ساعت کاری متخصص یا شعبه است.',
+        error: 'زمان انتخاب‌شده خارج از ساعت کاری یا در زمان تعطیلی/مرخصی متخصص یا شعبه است.',
       }
     }
 
@@ -285,6 +299,14 @@ export async function validateBookingWindowAndAvailability(params: {
       timeZone,
       candidateStaffIds,
       workingStaffIds,
+    }
+  }
+
+  if (isIntervalBlockedByBusyTimes(busyTimes, start, end, { branchId: branchId ?? null })) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'این بازهٔ زمانی به دلیل تعطیلی یا مرخصی مسدود است.',
     }
   }
 
@@ -359,6 +381,14 @@ export async function getAvailableSlotsForDate(params: {
     dayEndUtc,
   })
 
+  const dayBusyTimes = await listBusyTimes({
+    businessId: businessId ?? null,
+    userId: businessId ? null : hostId,
+    branchId: branchId ?? null,
+    from: dayStartUtc,
+    to: dayEndUtc,
+  })
+
   const candidateStaffIds = await resolveCandidateStaffIds({
     businessId,
     branchId,
@@ -413,6 +443,9 @@ export async function getAvailableSlotsForDate(params: {
       if (effectiveCapacity > 1) {
         // Group class / club session: check whether at least 1 staff works in window and class capacity isn't full
         const hasWorkingStaff = candidateStaffIds.some((mid) => {
+          if (isIntervalBlockedByBusyTimes(dayBusyTimes, slotStart, slotEnd, { memberId: mid, branchId: branchId ?? null })) {
+            return false
+          }
           const ranges = staffRangesMap.get(mid) ?? []
           return ranges.some((r) => cursor >= r.start && cursor + durationMinutes <= r.end)
         })
@@ -440,6 +473,9 @@ export async function getAvailableSlotsForDate(params: {
       // 1-on-1 multi-staff service: check which staff are working and unbooked at this slot
       const openStaff: string[] = []
       for (const mid of candidateStaffIds) {
+        if (isIntervalBlockedByBusyTimes(dayBusyTimes, slotStart, slotEnd, { memberId: mid, branchId: branchId ?? null })) {
+          continue
+        }
         const ranges = staffRangesMap.get(mid) ?? []
         const inHours = ranges.some(
           (r) => cursor >= r.start && cursor + durationMinutes <= r.end,
@@ -493,6 +529,14 @@ export async function getAvailableSlotsForDate(params: {
       const slotEnd = new Date(slotStart.getTime() + durationMinutes * 60000)
       const bufferedStart = new Date(slotStart.getTime() - bufferBeforeMin * 60000)
       const bufferedEnd = new Date(slotEnd.getTime() + bufferAfterMin * 60000)
+
+      if (isIntervalBlockedByBusyTimes(dayBusyTimes, slotStart, slotEnd, { branchId: branchId ?? null })) {
+        continue
+      }
+
+      if (isIntervalBlockedByBusyTimes(dayBusyTimes, slotStart, slotEnd, { branchId: branchId ?? null })) {
+        continue
+      }
 
       const overlapCount = existingBookings.filter(
         (b) => b.startTime < bufferedEnd && b.endTime > bufferedStart,

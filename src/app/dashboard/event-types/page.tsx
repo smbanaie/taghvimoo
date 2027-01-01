@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ClipboardList, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { useWorkspace } from '@/components/dashboard/workspace-context'
 import { fetchCurrentSession } from '@/lib/auth/session-client'
 import type { SessionUser } from '@/lib/auth/session'
 import { toPersianDigits } from '@/lib/jalali/adapter'
@@ -30,6 +31,8 @@ type EventType = {
   capacity?: number
   bufferAfterMin?: number
   requiresApproval?: boolean
+  meetingUrl?: string | null
+  depositPercent?: number
   isActive: boolean
   staffMemberIds?: string[]
   intakeFields?: IntakeFieldRecord[]
@@ -68,6 +71,8 @@ export default function EventTypesPage() {
     capacity: 1,
     bufferAfterMin: 0,
     requiresApproval: false,
+    meetingUrl: '',
+    depositPercent: 0,
     staffMemberIds: [] as string[],
   })
   const [showForm, setShowForm] = useState(false)
@@ -97,10 +102,13 @@ export default function EventTypesPage() {
     )
   }, [])
 
-  const loadAll = useCallback(async () => {
+  const { activeBusinessId, loadingWorkspaces } = useWorkspace()
+
+  const loadAll = useCallback(async (preferredBizId?: string) => {
     try {
+      const qs = preferredBizId ? `?businessId=${encodeURIComponent(preferredBizId)}` : ''
       const [svcRes, bizRes] = await Promise.all([
-        fetch('/api/v1/services', { credentials: 'include' }),
+        fetch(`/api/v1/services${qs}`, { credentials: 'include' }),
         fetch('/api/v1/businesses', { credentials: 'include' }),
       ])
       const svcData = await svcRes.json()
@@ -121,11 +129,15 @@ export default function EventTypesPage() {
       setSession(s)
       if (!s) {
         setLoading(false)
-        return
       }
-      loadAll()
     })
-  }, [loadAll])
+  }, [])
+
+  useEffect(() => {
+    if (session && !loadingWorkspaces) {
+      void loadAll(activeBusinessId || undefined)
+    }
+  }, [session, loadingWorkspaces, activeBusinessId, loadAll])
 
   if (loading || !session) return null
 
@@ -143,6 +155,8 @@ export default function EventTypesPage() {
       capacity: 1,
       bufferAfterMin: 0,
       requiresApproval: false,
+      meetingUrl: '',
+      depositPercent: 0,
       staffMemberIds: [],
     })
     if (defaultBizId) loadBusinessMeta(defaultBizId)
@@ -166,6 +180,8 @@ export default function EventTypesPage() {
       capacity: et.capacity ?? 1,
       bufferAfterMin: et.bufferAfterMin ?? 0,
       requiresApproval: Boolean(et.requiresApproval),
+      meetingUrl: et.meetingUrl ?? '',
+      depositPercent: et.depositPercent ?? 0,
       staffMemberIds: et.staffMemberIds ?? [],
     })
     if (bizId) loadBusinessMeta(bizId)
@@ -507,6 +523,38 @@ export default function EventTypesPage() {
               </div>
             </div>
 
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div>
+                <label className="field-label">لینک جلسه آنلاین (اختیاری)</label>
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={form.meetingUrl}
+                  onChange={(e) => setForm({ ...form, meetingUrl: e.target.value })}
+                  placeholder="https://meet.jit.si/..."
+                  className="field"
+                  disabled={saving}
+                />
+              </div>
+              <div>
+                <label className="field-label">درصد بیعانه (۰ تا ۹۹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={99}
+                  value={form.depositPercent}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      depositPercent: Math.max(0, Math.min(99, parseInt(e.target.value) || 0)),
+                    })
+                  }
+                  className="field"
+                  disabled={saving}
+                />
+              </div>
+            </div>
+
             <label className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs font-medium text-slate-700">
               <input
                 type="checkbox"
@@ -727,7 +775,11 @@ export default function EventTypesPage() {
                     {et.priceToman && et.priceToman > 0
                       ? `${toPersianDigits(new Intl.NumberFormat('en-US').format(et.priceToman))} تومان`
                       : 'رایگان'}
+                    {(et.depositPercent ?? 0) > 0
+                      ? ` · بیعانه ${toPersianDigits(String(et.depositPercent))}٪`
+                      : ''}
                     {(et.capacity ?? 1) > 1 ? ` · ظرفیت ${toPersianDigits(String(et.capacity))} نفر` : ''}
+                    {et.meetingUrl ? ' · جلسه آنلاین' : ''}
                   </p>
                 </td>
                 <td className="px-5 py-4 text-slate-600">{et.duration} دقیقه</td>

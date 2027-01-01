@@ -23,6 +23,8 @@ export interface ServiceRecord {
   allowOnline: boolean
   isActive: boolean
   bookingMinLead: number
+  meetingUrl?: string | null
+  depositPercent?: number
   createdAt: Date
 }
 
@@ -43,6 +45,8 @@ export interface ServiceInput {
   requiresApproval?: boolean
   allowCash?: boolean
   allowOnline?: boolean
+  meetingUrl?: string | null
+  depositPercent?: number
 }
 
 const globalForServices = globalThis as unknown as {
@@ -173,6 +177,8 @@ export function createServiceInMemory(
     allowOnline: input.allowOnline ?? true,
     isActive: input.isActive ?? true,
     bookingMinLead: input.bookingMinLead ?? 60,
+    meetingUrl: input.meetingUrl ?? null,
+    depositPercent: input.depositPercent ?? 0,
     createdAt: new Date(),
   }
   store.set(record.id, record)

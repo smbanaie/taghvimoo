@@ -75,10 +75,16 @@ export async function PATCH(
       )
     }
 
+    const authorizedBusinessIds = await listBusinessIdsForUser(session.id, [
+      'OWNER',
+      'ADMIN',
+      'BRANCH_MANAGER',
+    ])
     const updated = await updateAvailabilityForHost(
       session.id,
       params.id,
       patch,
+      authorizedBusinessIds,
     )
 
     if (!updated) {
@@ -126,7 +132,16 @@ export async function DELETE(
   if (!session) return unauthorized()
 
   try {
-    const removed = await deleteAvailabilityForHost(session.id, params.id)
+    const authorizedBusinessIds = await listBusinessIdsForUser(session.id, [
+      'OWNER',
+      'ADMIN',
+      'BRANCH_MANAGER',
+    ])
+    const removed = await deleteAvailabilityForHost(
+      session.id,
+      params.id,
+      authorizedBusinessIds,
+    )
     if (!removed) {
       return NextResponse.json(
         { error: 'بازه زمانی یافت نشد.' },

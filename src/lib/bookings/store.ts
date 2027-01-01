@@ -4,6 +4,7 @@
 // globalThis to guarantee one store per server process.
 
 import type { RescheduleRequestRecord } from '@/lib/tenants/types'
+import { buildDemoBookings } from './demo-seed'
 
 export interface IntakeAnswerItem {
   fieldId: string
@@ -42,6 +43,10 @@ export interface BookingRecord {
   couponId?: string | null
   customerMembershipId?: string | null
   sourceChannel?: 'WEB' | 'MOBILE_ANDROID' | 'MOBILE_IOS' | 'TELEGRAM' | 'INSTAGRAM'
+  bookingOrigin?: string | null
+  meetingUrl?: string | null
+  checkedInAt?: Date | null
+  notes?: string | null
   rejectionReason?: string | null
   intakeAnswers?: IntakeAnswerItem[]
   jalaliDateFa: string
@@ -50,6 +55,7 @@ export interface BookingRecord {
 
 const globalForBookings = globalThis as unknown as {
   __ttBookingStore?: Map<string, BookingRecord>
+  __ttBookingStoreSeeded?: boolean
   __ttRescheduleStore?: Map<string, RescheduleRequestRecord>
   __ttSlotLocks?: Map<string, Promise<void>>
 }
@@ -57,6 +63,15 @@ const globalForBookings = globalThis as unknown as {
 const store: Map<string, BookingRecord> =
   globalForBookings.__ttBookingStore ??
   (globalForBookings.__ttBookingStore = new Map())
+
+function ensureDemoBookingsSeeded(): void {
+  if (globalForBookings.__ttBookingStoreSeeded) return
+  globalForBookings.__ttBookingStoreSeeded = true
+  if (process.env.DATABASE_URL?.trim()) return
+  for (const row of buildDemoBookings()) {
+    if (!store.has(row.id)) store.set(row.id, row)
+  }
+}
 
 const rescheduleStore: Map<string, RescheduleRequestRecord> =
   globalForBookings.__ttRescheduleStore ??
@@ -151,6 +166,7 @@ export function isBookingBlockingStatus(status: string): boolean {
 }
 
 export function listBookings(hostId: string): BookingRecord[] {
+  ensureDemoBookingsSeeded()
   return Array.from(store.values())
     .filter((b) => b.hostId === hostId)
     .sort((a, b) => a.startTime.getTime() - b.startTime.getTime())
@@ -160,6 +176,7 @@ export function listBookingsForHostOrBusinesses(
   hostId: string,
   businessIds: string[],
 ): BookingRecord[] {
+  ensureDemoBookingsSeeded()
   const bSet = new Set(businessIds)
   return Array.from(store.values())
     .filter(
@@ -171,26 +188,31 @@ export function listBookingsForHostOrBusinesses(
 }
 
 export function listBookingsForCustomerPhone(phone: string): BookingRecord[] {
+  ensureDemoBookingsSeeded()
   return Array.from(store.values())
     .filter((b) => b.attendeePhone === phone)
     .sort((a, b) => b.startTime.getTime() - a.startTime.getTime())
 }
 
 export function getBooking(id: string, hostId: string): BookingRecord | null {
+  ensureDemoBookingsSeeded()
   const booking = store.get(id)
   if (!booking || booking.hostId !== hostId) return null
   return booking
 }
 
 export function getBookingByIdAnyHost(id: string): BookingRecord | null {
+  ensureDemoBookingsSeeded()
   return store.get(id) ?? null
 }
 
 export function listAllBookingsInMemory(): BookingRecord[] {
+  ensureDemoBookingsSeeded()
   return Array.from(store.values())
 }
 
 export function addBooking(record: BookingRecord): BookingRecord {
+  ensureDemoBookingsSeeded()
   store.set(record.id, record)
   return record
 }

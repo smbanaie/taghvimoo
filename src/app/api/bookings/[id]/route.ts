@@ -22,14 +22,38 @@ import {
 } from '@/lib/notifications/booking-events'
 import { strictBranchMatch } from '@/lib/auth/capabilities'
 import { requireBusinessRole } from '@/lib/tenants/repository'
-import { refundMembershipCredit } from '@/lib/finance/repository'
+import { recordCashFeeForBooking, refundMembershipCredit } from '@/lib/finance/repository'
+import { resolveEventType } from '@/lib/event-types/repository'
 import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 import { normalizeIranianPhone } from '@/lib/phone'
 
 const patchBookingSchema = z.object({
-  action: z.enum(['approve', 'reject', 'cancel', 'reschedule']).optional(),
-  status: z.enum(['cancelled', 'confirmed', 'rejected']).optional(),
+  action: z
+    .enum([
+      'approve',
+      'reject',
+      'cancel',
+      'reschedule',
+      'complete',
+      'no_show',
+      'mark_paid_cash',
+      'check_in',
+      'uncheck_in',
+      'set_meeting_url',
+    ])
+    .optional(),
+  status: z.enum(['cancelled', 'confirmed', 'rejected', 'completed', 'no_show']).optional(),
   rejectionReason: z.string().trim().max(400).optional(),
+  meetingUrl: z
+    .string()
+    .trim()
+    .max(500)
+    .refine(
+      (v) => v === '' || /^https?:\/\//i.test(v),
+      'لینک جلسه باید با https:// یا http:// شروع شود.',
+    )
+    .nullable()
+    .optional(),
   startTime: z.string().optional(),
   endTime: z.string().optional(),
 })
@@ -122,7 +146,18 @@ export async function PATCH(
       if (dbReady) {
         const existing = await prisma.booking.findUnique({
           where: { id: params.id },
-          include: { eventType: { select: { title: true, titleFa: true, duration: true, capacity: true } } },
+          include: {
+            eventType: {
+              select: {
+                title: true,
+                titleFa: true,
+                duration: true,
+                capacity: true,
+                bufferBeforeMin: true,
+                bufferAfterMin: true,
+              },
+            },
+          },
         })
         if (
           !existing ||
@@ -184,6 +219,16 @@ export async function PATCH(
           staffIds: [existing.staffMemberId],
         })
 
+        const capacity = Math.max(1, existing.eventType?.capacity ?? 1)
+        const bufBeforeMs = Math.max(0, existing.eventType?.bufferBeforeMin ?? 0) * 60000
+        const bufAfterMs = Math.max(0, existing.eventType?.bufferAfterMin ?? 0) * 60000
+        const bufferedStart = new Date(nextStart.getTime() - bufBeforeMs)
+        const bufferedEnd = new Date(nextEnd.getTime() + bufAfterMs)
+        const nextStatus =
+          existing.status === 'PENDING_APPROVAL' || existing.status === 'pending'
+            ? existing.status
+            : 'confirmed'
+
         const updatedRow = await withBookingResourceLocks(lockKeys, () =>
           prisma.$transaction(async (tx) => {
             await acquirePgBookingLocks(tx, {
@@ -191,19 +236,32 @@ export async function PATCH(
               staffIds: [existing.staffMemberId],
             })
 
-            const conflict = await tx.booking.findFirst({
-              where: {
-                id: { not: params.id },
-                ...(existing.staffMemberId
-                  ? { staffMemberId: existing.staffMemberId }
-                  : { eventTypeId: existing.eventTypeId }),
-                status: { notIn: ['cancelled', 'rejected'] },
-                startTime: { lt: nextEnd },
-                endTime: { gt: nextStart },
-              },
-              select: { id: true },
-            })
-            if (conflict) return null
+            if (capacity > 1) {
+              const count = await tx.booking.count({
+                where: {
+                  id: { not: params.id },
+                  eventTypeId: existing.eventTypeId,
+                  status: { notIn: ['cancelled', 'rejected'] },
+                  startTime: { lt: bufferedEnd },
+                  endTime: { gt: bufferedStart },
+                },
+              })
+              if (count >= capacity) return null
+            } else {
+              const conflict = await tx.booking.findFirst({
+                where: {
+                  id: { not: params.id },
+                  ...(existing.staffMemberId
+                    ? { staffMemberId: existing.staffMemberId }
+                    : { eventTypeId: existing.eventTypeId }),
+                  status: { notIn: ['cancelled', 'rejected'] },
+                  startTime: { lt: bufferedEnd },
+                  endTime: { gt: bufferedStart },
+                },
+                select: { id: true },
+              })
+              if (conflict) return null
+            }
 
             return tx.booking.update({
               where: { id: params.id },
@@ -211,7 +269,7 @@ export async function PATCH(
                 startTime: nextStart,
                 endTime: nextEnd,
                 jalaliDateFa: nextJalali,
-                status: 'confirmed',
+                status: nextStatus,
               },
             })
           }),
@@ -245,6 +303,7 @@ export async function PATCH(
         if (existing.businessId) {
           await dispatchDomainEvent({
             businessId: existing.businessId,
+            branchId: existing.branchId ?? null,
             actorUserId: session.id,
             actorName: session.name ?? null,
             actorPhone: session.phoneNumber,
@@ -317,6 +376,17 @@ export async function PATCH(
       const nextEnd = avail.end
       const nextJalali = formatJalali(toJalaliDisplay(nextStart))
 
+      const evt = await resolveEventType(existing.eventTypeId, existing.hostId)
+      const memCapacity = Math.max(1, evt?.capacity ?? 1)
+      const memBufBeforeMs = Math.max(0, evt?.bufferBeforeMin ?? 0) * 60000
+      const memBufAfterMs = Math.max(0, evt?.bufferAfterMin ?? 0) * 60000
+      const memBufferedStart = new Date(nextStart.getTime() - memBufBeforeMs)
+      const memBufferedEnd = new Date(nextEnd.getTime() + memBufAfterMs)
+      const memNextStatus =
+        existing.status === 'PENDING_APPROVAL' || existing.status === 'pending'
+          ? existing.status
+          : 'confirmed'
+
       const memLockKeys = buildBookingResourceLockKeys({
         eventTypeId: existing.eventTypeId,
         staffIds: [existing.staffMemberId],
@@ -326,10 +396,11 @@ export async function PATCH(
           hasOverlap(
             existing.hostId,
             existing.eventTypeId,
-            nextStart,
-            nextEnd,
+            memBufferedStart,
+            memBufferedEnd,
             params.id,
-            existing.staffMemberId,
+            memCapacity > 1 ? null : existing.staffMemberId,
+            memCapacity,
           )
         ) {
           return null
@@ -341,7 +412,7 @@ export async function PATCH(
             startTime: nextStart,
             endTime: nextEnd,
             jalaliDateFa: nextJalali,
-            status: 'confirmed',
+            status: memNextStatus,
           },
           true,
         )
@@ -373,6 +444,7 @@ export async function PATCH(
       if (existing.businessId) {
         await dispatchDomainEvent({
           businessId: existing.businessId,
+          branchId: existing.branchId ?? null,
           actorUserId: session.id,
           actorName: session.name ?? null,
           actorPhone: session.phoneNumber,
@@ -394,18 +466,150 @@ export async function PATCH(
           endTime: nextEnd.toISOString(),
           jalaliDate: nextJalali,
           timeLabel: timeLabel(nextStart),
-          status: 'confirmed',
+          status: memNextStatus,
         },
       })
     }
 
-    // Case 2: Approve / Reject / Cancel
+    // Case 1.5: Operational actions (mark_paid_cash, check_in, uncheck_in, set_meeting_url)
+    if (
+      action === 'mark_paid_cash' ||
+      action === 'check_in' ||
+      action === 'uncheck_in' ||
+      action === 'set_meeting_url'
+    ) {
+      if (dbReady) {
+        const existing = await prisma.booking.findUnique({ where: { id: params.id } })
+        if (!existing) {
+          return NextResponse.json({ error: 'نوبت یافت نشد.' }, { status: 404 })
+        }
+        const ok = await canManageBooking({
+          bookingHostId: existing.userId,
+          bookingBusinessId: existing.businessId,
+          bookingBranchId: existing.branchId,
+          bookingStaffMemberId: existing.staffMemberId,
+          sessionUserId: session.id,
+        })
+        if (!ok) {
+          return NextResponse.json({ error: 'دسترسی غیرمجاز.' }, { status: 403 })
+        }
+        const data: Record<string, unknown> = {}
+        if (action === 'mark_paid_cash') data.paymentStatus = 'SETTLED_CASH'
+        if (action === 'check_in') data.checkedInAt = new Date()
+        if (action === 'uncheck_in') data.checkedInAt = null
+        if (action === 'set_meeting_url') data.meetingUrl = parsed.data.meetingUrl || null
+
+        const updated = await prisma.booking.update({ where: { id: params.id }, data })
+        if (action === 'mark_paid_cash' && existing.businessId && existing.netAmountToman > 0) {
+          await recordCashFeeForBooking({
+            bookingId: existing.id,
+            businessId: existing.businessId,
+            netAmountToman: existing.netAmountToman,
+            customerId: existing.customerId ?? null,
+            customerPhone: existing.attendeePhone,
+          })
+        }
+        if (existing.businessId) {
+          await dispatchDomainEvent({
+            businessId: existing.businessId,
+            branchId: existing.branchId ?? null,
+            actorUserId: session.id,
+            actorName: session.name ?? null,
+            actorPhone: session.phoneNumber,
+            action: 'BOOKING_UPDATED',
+            entityType: 'BOOKING',
+            entityId: params.id,
+            summaryFa:
+              action === 'mark_paid_cash'
+                ? `تسویهٔ نقدی نوبت «${existing.attendeeName}» ثبت شد`
+                : action === 'check_in'
+                  ? `حضور «${existing.attendeeName}» ثبت شد`
+                  : action === 'uncheck_in'
+                    ? `ثبت حضور «${existing.attendeeName}» لغو شد`
+                    : `لینک جلسهٔ آنلاین نوبت «${existing.attendeeName}» بروزرسانی شد`,
+            metadata: { action },
+            ipAddress: extractRequestIp(req),
+          })
+        }
+        return NextResponse.json({
+          success: true,
+          paymentStatus: updated.paymentStatus,
+          checkedInAt: updated.checkedInAt ? updated.checkedInAt.toISOString() : null,
+          meetingUrl: updated.meetingUrl ?? null,
+        })
+      }
+
+      const memExisting = getBookingByIdAnyHost(params.id)
+      if (!memExisting) {
+        return NextResponse.json({ error: 'نوبت یافت نشد.' }, { status: 404 })
+      }
+      const ok = await canManageBooking({
+        bookingHostId: memExisting.hostId,
+        bookingBusinessId: memExisting.businessId ?? null,
+        bookingBranchId: memExisting.branchId ?? null,
+        bookingStaffMemberId: memExisting.staffMemberId ?? null,
+        sessionUserId: session.id,
+      })
+      if (!ok) {
+        return NextResponse.json({ error: 'دسترسی غیرمجاز.' }, { status: 403 })
+      }
+      const patch: Parameters<typeof updateBooking>[2] = {}
+      if (action === 'mark_paid_cash') patch.paymentStatus = 'SETTLED_CASH'
+      if (action === 'check_in') patch.checkedInAt = new Date()
+      if (action === 'uncheck_in') patch.checkedInAt = null
+      if (action === 'set_meeting_url') patch.meetingUrl = parsed.data.meetingUrl || null
+
+      const updated = updateBooking(params.id, memExisting.hostId, patch, true)
+      if (action === 'mark_paid_cash' && memExisting.businessId && (memExisting.netAmountToman ?? 0) > 0) {
+        await recordCashFeeForBooking({
+          bookingId: memExisting.id,
+          businessId: memExisting.businessId,
+          netAmountToman: memExisting.netAmountToman ?? 0,
+          customerId: memExisting.customerId ?? null,
+          customerPhone: memExisting.attendeePhone,
+        })
+      }
+      if (memExisting.businessId) {
+        await dispatchDomainEvent({
+          businessId: memExisting.businessId,
+          branchId: memExisting.branchId ?? null,
+          actorUserId: session.id,
+          actorName: session.name ?? null,
+          actorPhone: session.phoneNumber,
+          action: 'BOOKING_UPDATED',
+          entityType: 'BOOKING',
+          entityId: params.id,
+          summaryFa:
+            action === 'mark_paid_cash'
+              ? `تسویهٔ نقدی نوبت «${memExisting.attendeeName}» ثبت شد`
+              : action === 'check_in'
+                ? `حضور «${memExisting.attendeeName}» ثبت شد`
+                : action === 'uncheck_in'
+                  ? `ثبت حضور «${memExisting.attendeeName}» لغو شد`
+                  : `لینک جلسهٔ آنلاین نوبت «${memExisting.attendeeName}» بروزرسانی شد`,
+          metadata: { action },
+          ipAddress: extractRequestIp(req),
+        })
+      }
+      return NextResponse.json({
+        success: true,
+        paymentStatus: updated?.paymentStatus ?? memExisting.paymentStatus,
+        checkedInAt: updated?.checkedInAt ? updated.checkedInAt.toISOString() : null,
+        meetingUrl: updated?.meetingUrl ?? null,
+      })
+    }
+
+    // Case 2: Approve / Reject / Cancel / Complete / No-Show
     const targetStatus =
       action === 'approve'
         ? 'confirmed'
         : action === 'reject'
           ? 'rejected'
-          : status || (action === 'cancel' ? 'cancelled' : null)
+          : action === 'complete'
+            ? 'completed'
+            : action === 'no_show'
+              ? 'no_show'
+              : status || (action === 'cancel' ? 'cancelled' : null)
 
     if (!targetStatus) {
       return NextResponse.json(
@@ -440,6 +644,15 @@ export async function PATCH(
 
       if (!existing || (!isManager && !isCustomerCancel)) {
         return NextResponse.json({ error: 'نوبت یافت نشد.' }, { status: 404 })
+      }
+      if (
+        (targetStatus === 'completed' || targetStatus === 'no_show') &&
+        (existing.status === 'cancelled' || existing.status === 'rejected')
+      ) {
+        return NextResponse.json(
+          { error: 'امکان تغییر وضعیت نوبت لغو یا ردشده وجود ندارد.' },
+          { status: 400 },
+        )
       }
 
       await prisma.booking.update({
@@ -477,7 +690,7 @@ export async function PATCH(
       }
       if (targetStatus === 'confirmed') {
         await notifyBookingConfirmed(bookingCtx)
-      } else {
+      } else if (targetStatus === 'cancelled' || targetStatus === 'rejected') {
         await notifyBookingCancelled(bookingCtx)
       }
 
@@ -487,15 +700,22 @@ export async function PATCH(
             ? 'BOOKING_APPROVED'
             : targetStatus === 'rejected'
               ? 'BOOKING_REJECTED'
-              : 'BOOKING_CANCELLED'
+              : targetStatus === 'completed' || targetStatus === 'no_show'
+                ? 'BOOKING_UPDATED'
+                : 'BOOKING_CANCELLED'
         const label =
           targetStatus === 'confirmed'
             ? 'تایید'
             : targetStatus === 'rejected'
               ? 'رد'
-              : 'لغو'
+              : targetStatus === 'completed'
+                ? 'تکمیل'
+                : targetStatus === 'no_show'
+                  ? 'ثبت عدم حضور'
+                  : 'لغو'
         await dispatchDomainEvent({
           businessId: existing.businessId,
+          branchId: existing.branchId ?? null,
           actorUserId: session.id,
           actorName: session.name ?? existing.attendeeName,
           actorPhone: session.phoneNumber,
@@ -541,6 +761,15 @@ export async function PATCH(
     if (!memExisting || (!isMemManager && !isMemCustomerCancel)) {
       return NextResponse.json({ error: 'نوبت یافت نشد.' }, { status: 404 })
     }
+    if (
+      (targetStatus === 'completed' || targetStatus === 'no_show') &&
+      (memExisting.status === 'cancelled' || memExisting.status === 'rejected')
+    ) {
+      return NextResponse.json(
+        { error: 'امکان تغییر وضعیت نوبت لغو یا ردشده وجود ندارد.' },
+        { status: 400 },
+      )
+    }
 
     updateBooking(
       params.id,
@@ -576,7 +805,7 @@ export async function PATCH(
         jalaliDate: memExisting.jalaliDateFa,
         timeLabel: timeLabel(memExisting.startTime),
       })
-    } else {
+    } else if (targetStatus === 'cancelled' || targetStatus === 'rejected') {
       await notifyBookingCancelled({
         bookingId: params.id,
         businessId: memExisting.businessId ?? null,
@@ -595,15 +824,22 @@ export async function PATCH(
           ? 'BOOKING_APPROVED'
           : targetStatus === 'rejected'
             ? 'BOOKING_REJECTED'
-            : 'BOOKING_CANCELLED'
+            : targetStatus === 'completed' || targetStatus === 'no_show'
+              ? 'BOOKING_UPDATED'
+              : 'BOOKING_CANCELLED'
       const label =
         targetStatus === 'confirmed'
           ? 'تایید'
           : targetStatus === 'rejected'
             ? 'رد'
-            : 'لغو'
+            : targetStatus === 'completed'
+              ? 'تکمیل'
+              : targetStatus === 'no_show'
+                ? 'ثبت عدم حضور'
+                : 'لغو'
       await dispatchDomainEvent({
         businessId: memExisting.businessId,
+        branchId: memExisting.branchId ?? null,
         actorUserId: session.id,
         actorName: session.name ?? memExisting.attendeeName,
         actorPhone: session.phoneNumber,

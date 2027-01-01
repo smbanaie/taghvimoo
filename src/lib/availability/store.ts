@@ -124,17 +124,22 @@ export function updateAvailability(
   hostId: string,
   id: string,
   patch: Partial<Pick<AvailabilityRecord, 'startTime' | 'endTime' | 'isActive'>>,
+  canBusinessEdit = false,
 ): AvailabilityRecord | null {
   const existing = store.get(id)
-  if (!existing || existing.hostId !== hostId) return null
+  if (!existing || (existing.hostId !== hostId && !canBusinessEdit)) return null
   const next = { ...existing, ...patch }
   store.set(id, next)
   return next
 }
 
-export function removeAvailability(hostId: string, id: string): boolean {
+export function removeAvailability(
+  hostId: string,
+  id: string,
+  canBusinessEdit = false,
+): boolean {
   const existing = store.get(id)
-  if (!existing || existing.hostId !== hostId) return false
+  if (!existing || (existing.hostId !== hostId && !canBusinessEdit)) return false
   return store.delete(id)
 }
 

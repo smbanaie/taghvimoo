@@ -8,11 +8,6 @@ import { useWorkspace } from '@/components/dashboard/workspace-context'
 import { formatJalali, toJalaliDisplay, toPersianDigits } from '@/lib/jalali/adapter'
 import { fa } from '@/lib/translations/fa'
 
-interface BusinessItem {
-  id: string
-  name: string
-}
-
 interface LedgerRow {
   id: string
   entryType: string
@@ -73,10 +68,13 @@ function entryLabel(type: string): string {
 }
 
 export default function FinanceDashboardPage() {
-  const [businesses, setBusinesses] = useState<BusinessItem[]>([])
-  const [selectedBusinessId, setSelectedBusinessId] = useState('')
+  const { businesses, activeBusinessId, setActiveBusinessId, loadingWorkspaces } = useWorkspace()
+  const selectedBusinessId =
+    activeBusinessId && businesses.some((b) => b.id === activeBusinessId)
+      ? activeBusinessId
+      : businesses[0]?.id || ''
   const [summary, setSummary] = useState<FinanceSummary | null>(null)
-  const [loading, setLoading] = useState(true)
+  const loading = loadingWorkspaces
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -101,32 +99,14 @@ export default function FinanceDashboardPage() {
     }
   }, [])
 
-  const { activeBusinessId } = useWorkspace()
-
   useEffect(() => {
-    let active = true
-    fetch('/api/v1/businesses', { credentials: 'include' })
-      .then((r) => r.json())
-      .then((data) => {
-        if (!active) return
-        const list: BusinessItem[] = Array.isArray(data.businesses) ? data.businesses : []
-        setBusinesses(list)
-        if (list.length > 0) {
-          const preferred =
-            activeBusinessId && list.some((b) => b.id === activeBusinessId)
-              ? activeBusinessId
-              : list[0].id
-          setSelectedBusinessId(preferred)
-          loadFinance(preferred)
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
+    setSummary(null)
+    setError(null)
+    setNotice(null)
+    if (selectedBusinessId) {
+      void loadFinance(selectedBusinessId)
     }
-  }, [activeBusinessId, loadFinance])
+  }, [selectedBusinessId, loadFinance])
 
   const handlePayoutSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -176,8 +156,7 @@ export default function FinanceDashboardPage() {
           <select
             value={selectedBusinessId}
             onChange={(e) => {
-              setSelectedBusinessId(e.target.value)
-              loadFinance(e.target.value)
+              setActiveBusinessId(e.target.value)
             }}
             className="field max-w-xs"
             data-testid="finance-business-select"

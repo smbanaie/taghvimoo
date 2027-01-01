@@ -30,6 +30,8 @@ export interface BusinessMonthlyRow extends MonthlyBucketDescriptor {
   membershipRevenueToman: number
   totalBookings: number
   confirmedBookings: number
+  completedBookings: number
+  noShowBookings: number
   pendingApprovalBookings: number
   cancelledBookings: number
   rejectedBookings: number
@@ -251,13 +253,18 @@ export async function getBusinessMonthlyManagementReport(params: {
       })
 
     const finState = getFinanceMemState()
-    const planPrices = new Map(
-      Array.from(finState.membershipPlans.values()).map((p) => [p.id, p.priceToman]),
-    )
+    const plansById = finState.membershipPlans
     memberships = Array.from(finState.customerMemberships.values())
-      .filter((m) => m.businessId === params.businessId)
+      .filter((m) => {
+        if (m.businessId !== params.businessId) return false
+        if (params.branchId) {
+          const plan = plansById.get(m.planId)
+          return plan?.branchId === params.branchId
+        }
+        return true
+      })
       .map((m) => {
-        const amount = planPrices.get(m.planId) ?? 0
+        const amount = plansById.get(m.planId)?.priceToman ?? 0
         const fee = resolveSnapshotFees({
           netAmountToman: amount,
           basePlatformFeeToman: m.basePlatformFeeToman,
@@ -273,12 +280,14 @@ export async function getBusinessMonthlyManagementReport(params: {
         }
       })
 
-    payouts = Array.from(finState.payouts.values())
-      .filter((p) => p.businessId === params.businessId && p.status !== 'REJECTED')
-      .map((p) => ({
-        createdAt: p.createdAt,
-        amountToman: p.amountToman,
-      }))
+    payouts = params.branchId
+      ? []
+      : Array.from(finState.payouts.values())
+          .filter((p) => p.businessId === params.businessId && p.status !== 'REJECTED')
+          .map((p) => ({
+            createdAt: p.createdAt,
+            amountToman: p.amountToman,
+          }))
   } else {
     const [dbBookings, dbMemberships, dbPayouts] = await Promise.all([
       prisma.booking.findMany({
@@ -293,16 +302,21 @@ export async function getBusinessMonthlyManagementReport(params: {
         orderBy: { createdAt: 'asc' },
       }),
       prisma.customerMembership.findMany({
-        where: { businessId: params.businessId },
+        where: {
+          businessId: params.businessId,
+          ...(params.branchId ? { plan: { branchId: params.branchId } } : {}),
+        },
         include: { plan: { select: { priceToman: true } } },
         orderBy: { createdAt: 'asc' },
       }),
-      prisma.payoutRequest.findMany({
-        where: {
-          businessId: params.businessId,
-          status: { not: 'REJECTED' },
-        },
-      }),
+      params.branchId
+        ? Promise.resolve([])
+        : prisma.payoutRequest.findMany({
+            where: {
+              businessId: params.businessId,
+              status: { not: 'REJECTED' },
+            },
+          }),
     ])
 
     bookings = dbBookings.map((b) => {
@@ -376,6 +390,8 @@ export async function getBusinessMonthlyManagementReport(params: {
       membershipRevenueToman: 0,
       totalBookings: 0,
       confirmedBookings: 0,
+      completedBookings: 0,
+      noShowBookings: 0,
       pendingApprovalBookings: 0,
       cancelledBookings: 0,
       rejectedBookings: 0,
@@ -404,6 +420,11 @@ export async function getBusinessMonthlyManagementReport(params: {
     row.totalBookings += 1
     if (b.status === 'confirmed') {
       row.confirmedBookings += 1
+    } else if (b.status === 'completed') {
+      row.confirmedBookings += 1
+      row.completedBookings += 1
+    } else if (b.status === 'no_show') {
+      row.noShowBookings += 1
     } else if (b.status === 'PENDING_APPROVAL' || b.status === 'pending') {
       row.pendingApprovalBookings += 1
     } else if (b.status === 'cancelled') {
@@ -412,7 +433,7 @@ export async function getBusinessMonthlyManagementReport(params: {
       row.rejectedBookings += 1
     }
 
-    if (b.status !== 'cancelled' && b.status !== 'rejected') {
+    if (b.status !== 'cancelled' && b.status !== 'rejected' && b.status !== 'no_show') {
       row.grossRevenueToman += b.grossAmountToman
       row.discountToman += b.discountAmountToman
       row.netRevenueToman += b.netAmountToman
@@ -694,10 +715,10 @@ export async function getPlatformMonthlyManagementReport(monthsCount = 6) {
     const row = rowsByKey.get(getJalaliMonthKey(b.startTime).key)
     if (!row) continue
     row.totalBookings += 1
-    if (b.status === 'confirmed') row.confirmedBookings += 1
+    if (b.status === 'confirmed' || b.status === 'completed') row.confirmedBookings += 1
     if (b.status === 'cancelled' || b.status === 'rejected') {
       row.cancelledOrRejectedBookings += 1
-    } else {
+    } else if (b.status !== 'no_show') {
       row.grossRevenueToman += b.grossAmountToman
       row.netRevenueToman += b.netAmountToman
       row.basePlatformFeeToman += b.basePlatformFeeToman

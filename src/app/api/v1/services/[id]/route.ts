@@ -33,6 +33,18 @@ const updateServiceSchema = z.object({
   allowCash: z.boolean().optional(),
   allowOnline: z.boolean().optional(),
   bookingMinLead: z.coerce.number().int().min(0).max(43200).optional(),
+  meetingUrl: z
+    .string()
+    .trim()
+    .max(500)
+    .refine(
+      (v) => v === '' || /^https?:\/\//i.test(v),
+      'لینک جلسه باید با http:// یا https:// شروع شود.',
+    )
+    .nullable()
+    .optional()
+    .transform((v) => (v === '' ? null : v)),
+  depositPercent: z.coerce.number().int().min(0).max(99).optional(),
   isActive: z.boolean().optional(),
   staffMemberIds: z.array(z.string().trim()).optional(),
 })

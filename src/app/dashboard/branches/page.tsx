@@ -6,14 +6,16 @@ import { MapPin, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useWorkspace } from '@/components/dashboard/workspace-context'
 import { IRAN_CITIES } from '@/lib/tenants/presets'
-import type { BranchRecord, BusinessRecord } from '@/lib/tenants/types'
+import type { BranchRecord } from '@/lib/tenants/types'
 
 export default function BranchesPage() {
-  const { activeBusinessId } = useWorkspace()
-  const [businesses, setBusinesses] = useState<BusinessRecord[]>([])
-  const [selectedBizId, setSelectedBizId] = useState('')
+  const { businesses, activeBusinessId, setActiveBusinessId, loadingWorkspaces } = useWorkspace()
+  const selectedBizId =
+    activeBusinessId && businesses.some((b) => b.id === activeBusinessId)
+      ? activeBusinessId
+      : businesses[0]?.id || ''
   const [branches, setBranches] = useState<BranchRecord[]>([])
-  const [loading, setLoading] = useState(true)
+  const loading = loadingWorkspaces
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [form, setForm] = useState({
@@ -35,22 +37,11 @@ export default function BranchesPage() {
   }, [])
 
   useEffect(() => {
-    fetch('/api/v1/businesses', { credentials: 'include' })
-      .then((res) => res.json())
-      .then((data) => {
-        const list = Array.isArray(data.businesses) ? data.businesses : []
-        setBusinesses(list)
-        if (list.length > 0) {
-          const preferred =
-            activeBusinessId && list.some((b: BusinessRecord) => b.id === activeBusinessId)
-              ? activeBusinessId
-              : list[0].id
-          setSelectedBizId(preferred)
-          loadBranches(preferred)
-        }
-      })
-      .finally(() => setLoading(false))
-  }, [activeBusinessId, loadBranches])
+    setBranches([])
+    if (selectedBizId) {
+      void loadBranches(selectedBizId)
+    }
+  }, [selectedBizId, loadBranches])
 
   const handleAddBranch = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -106,8 +97,7 @@ export default function BranchesPage() {
           <select
             value={selectedBizId}
             onChange={(e) => {
-              setSelectedBizId(e.target.value)
-              loadBranches(e.target.value)
+              setActiveBusinessId(e.target.value)
             }}
             className="field max-w-xs"
           >

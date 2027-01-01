@@ -7,11 +7,12 @@ import { isValidTime, isValidWeekday } from '@/lib/availability/store'
 import {
   createAvailabilityForHost,
   listAvailabilityForHost,
+  listAvailabilityForMember,
 } from '@/lib/availability/repository'
 import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
-import { listBusinessIdsForUser } from '@/lib/tenants/repository'
+import { listBusinessIdsForUser, requireBusinessRole } from '@/lib/tenants/repository'
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   const session = getSession()
   if (!session) {
     return NextResponse.json(
@@ -21,9 +22,21 @@ export async function GET() {
   }
 
   try {
-    return NextResponse.json({
-      availability: await listAvailabilityForHost(session.id),
-    })
+    const businessId = req.nextUrl.searchParams.get('businessId')?.trim() || null
+    const memberId = req.nextUrl.searchParams.get('memberId')?.trim() || null
+
+    if (businessId) {
+      const member = await requireBusinessRole(businessId, session.id)
+      if (!member) {
+        return NextResponse.json({ error: 'دسترسی غیرمجاز.' }, { status: 403 })
+      }
+    }
+
+    const availability = memberId
+      ? await listAvailabilityForMember(memberId)
+      : await listAvailabilityForHost(session.id)
+
+    return NextResponse.json({ availability })
   } catch (err) {
     console.error('list-availability error:', err)
     return NextResponse.json(
@@ -44,7 +57,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json()
-    const { weekday, startTime, endTime } = body ?? {}
+    const { weekday, startTime, endTime, businessId, branchId, memberId } = body ?? {}
 
     if (typeof weekday !== 'number' || !isValidWeekday(weekday)) {
       return NextResponse.json(
@@ -67,7 +80,6 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    // HH:MM strings compare correctly as long as the format is validated.
     if (endTime <= startTime) {
       return NextResponse.json(
         { error: 'ساعت پایان باید بعد از ساعت شروع باشد.' },
@@ -75,18 +87,39 @@ export async function POST(req: NextRequest) {
       )
     }
 
+    if (businessId && typeof businessId === 'string') {
+      const actor = await requireBusinessRole(businessId, session.id, [
+        'OWNER',
+        'ADMIN',
+        'BRANCH_MANAGER',
+        'STAFF',
+      ])
+      if (!actor) {
+        return NextResponse.json({ error: 'دسترسی غیرمجاز.' }, { status: 403 })
+      }
+      if (actor.role === 'STAFF' && memberId && memberId !== actor.id) {
+        return NextResponse.json(
+          { error: 'کارشناس فقط می‌تواند ساعت کاری خودش را تنظیم کند.' },
+          { status: 403 },
+        )
+      }
+    }
+
     const created = await createAvailabilityForHost(session.id, {
       weekday,
       startTime,
       endTime,
+      businessId: typeof businessId === 'string' && businessId ? businessId : null,
+      branchId: typeof branchId === 'string' && branchId ? branchId : null,
+      memberId: typeof memberId === 'string' && memberId ? memberId : null,
     })
 
-    const bizIds = await listBusinessIdsForUser(session.id, [
-      'OWNER',
-      'ADMIN',
-      'BRANCH_MANAGER',
-    ])
-    for (const bizId of bizIds) {
+    const targetBizIds =
+      typeof businessId === 'string' && businessId
+        ? [businessId]
+        : await listBusinessIdsForUser(session.id, ['OWNER', 'ADMIN', 'BRANCH_MANAGER'])
+
+    for (const bizId of targetBizIds) {
       await dispatchDomainEvent({
         businessId: bizId,
         actorUserId: session.id,
@@ -96,7 +129,14 @@ export async function POST(req: NextRequest) {
         entityType: 'AVAILABILITY',
         entityId: created.id,
         summaryFa: `افزودن بازهٔ کاری (${startTime} تا ${endTime})`,
-        metadata: { businessId: bizId, weekday, startTime, endTime },
+        metadata: {
+          businessId: bizId,
+          branchId: created.branchId ?? null,
+          memberId: created.memberId ?? null,
+          weekday,
+          startTime,
+          endTime,
+        },
         ipAddress: extractRequestIp(req),
       })
     }

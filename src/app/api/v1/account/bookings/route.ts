@@ -75,6 +75,9 @@ export async function GET(req: NextRequest) {
           paymentStatus: b.paymentStatus ?? 'PAID',
           netAmountToman: b.netAmountToman ?? 0,
           rejectionReason: b.rejectionReason ?? null,
+          bookingOrigin: b.bookingOrigin ?? null,
+          meetingUrl: b.meetingUrl ?? null,
+          checkedInAt: b.checkedInAt ? b.checkedInAt.toISOString() : null,
           jalaliDate: b.jalaliDateFa,
           timeLabel: timeLabel(b.startTime),
           rescheduleRequests: reqs,
@@ -92,7 +95,14 @@ export async function GET(req: NextRequest) {
       })
     }
 
+    const phoneLast10 = sessionPhoneCanonical.replace(/\D/g, '').slice(-10)
     const candidates = await prisma.booking.findMany({
+      where: {
+        OR: [
+          { customerId: session.id },
+          ...(phoneLast10.length >= 9 ? [{ attendeePhone: { contains: phoneLast10 } }] : []),
+        ],
+      },
       orderBy: { startTime: 'desc' },
       include: {
         eventType: { select: { title: true, titleFa: true } },
@@ -131,6 +141,9 @@ export async function GET(req: NextRequest) {
       paymentStatus: row.paymentStatus,
       netAmountToman: row.netAmountToman,
       rejectionReason: row.rejectionReason ?? null,
+      bookingOrigin: row.bookingOrigin ?? null,
+      meetingUrl: row.meetingUrl ?? null,
+      checkedInAt: row.checkedInAt ? row.checkedInAt.toISOString() : null,
       jalaliDate: row.jalaliDateFa || formatJalali(toJalaliDisplay(row.startTime)),
       timeLabel: timeLabel(row.startTime),
       rescheduleRequests: row.rescheduleRequests.map((r) => ({

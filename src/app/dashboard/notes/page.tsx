@@ -6,12 +6,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { FileText, Lock, Users } from 'lucide-react'
 import { formatJalali, toJalaliDisplay, toPersianDigits } from '@/lib/jalali/adapter'
+import { useWorkspace } from '@/components/dashboard/workspace-context'
 import { fa } from '@/lib/translations/fa'
-
-interface BusinessItem {
-  id: string
-  name: string
-}
 
 interface ClientOption {
   key: string
@@ -48,12 +44,15 @@ function formatDate(value: string): string {
 }
 
 export default function NotesDashboardPage() {
-  const [businesses, setBusinesses] = useState<BusinessItem[]>([])
-  const [selectedBusinessId, setSelectedBusinessId] = useState('')
+  const { businesses, activeBusinessId, setActiveBusinessId, loadingWorkspaces } = useWorkspace()
+  const selectedBusinessId =
+    activeBusinessId && businesses.some((b) => b.id === activeBusinessId)
+      ? activeBusinessId
+      : businesses[0]?.id || ''
   const [clients, setClients] = useState<ClientOption[]>([])
   const [clientKey, setClientKey] = useState('')
   const [notes, setNotes] = useState<NoteRecord[]>([])
-  const [loading, setLoading] = useState(true)
+  const loading = loadingWorkspaces
   const [error, setError] = useState<string | null>(null)
 
   const loadNotes = useCallback(async (businessId: string, filterKey: string) => {
@@ -83,20 +82,14 @@ export default function NotesDashboardPage() {
   }, [])
 
   useEffect(() => {
-    fetch('/api/v1/businesses', { credentials: 'include' })
-      .then((r) => r.json())
-      .then((data) => {
-        const list: BusinessItem[] = Array.isArray(data.businesses) ? data.businesses : []
-        setBusinesses(list)
-        if (list.length > 0) {
-          setSelectedBusinessId(list[0].id)
-          loadClients(list[0].id)
-          return loadNotes(list[0].id, '')
-        }
-        return undefined
-      })
-      .finally(() => setLoading(false))
-  }, [loadClients, loadNotes])
+    setClientKey('')
+    setClients([])
+    setNotes([])
+    if (selectedBusinessId) {
+      void loadClients(selectedBusinessId)
+      void loadNotes(selectedBusinessId, '')
+    }
+  }, [selectedBusinessId, loadClients, loadNotes])
 
   const groupedLinks = useMemo(
     () =>
@@ -128,10 +121,8 @@ export default function NotesDashboardPage() {
             <select
               value={selectedBusinessId}
               onChange={(e) => {
-                setSelectedBusinessId(e.target.value)
+                setActiveBusinessId(e.target.value)
                 setClientKey('')
-                loadClients(e.target.value)
-                loadNotes(e.target.value, '')
               }}
               className="field max-w-xs"
               data-testid="notes-business-select"

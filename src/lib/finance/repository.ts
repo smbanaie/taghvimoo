@@ -31,6 +31,7 @@ import {
   resolveConfiguredGateway,
   verifyGatewayPayment,
 } from '@/lib/payments/gateway'
+import { resolveEffectiveBranchScope } from '@/lib/auth/capabilities'
 import {
   getBusinessById,
   listBusinessesForUser,
@@ -454,6 +455,17 @@ export async function getBusinessWalletBalance(businessId: string): Promise<numb
   return aggregate._sum.amountToman ?? 0
 }
 
+async function getLedgerBalanceTx(
+  tx: Pick<typeof prisma, 'ledgerEntry'>,
+  businessId: string,
+): Promise<number> {
+  const aggregate = await tx.ledgerEntry.aggregate({
+    where: { businessId },
+    _sum: { amountToman: true },
+  })
+  return aggregate._sum.amountToman ?? 0
+}
+
 export async function getBusinessFinanceSummary(businessId: string, userId: string) {
   const member = await requireBusinessRole(businessId, userId, Array.from(ADMIN_ROLES))
   if (!member) {
@@ -668,12 +680,8 @@ export async function createPayoutRequest(params: {
 
   try {
     const created = await prisma.$transaction(async (tx) => {
-      const last = await tx.ledgerEntry.findFirst({
-        where: { businessId: params.businessId },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        select: { balanceAfterToman: true },
-      })
-      const currentBal = last?.balanceAfterToman ?? 0
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`payout:${params.businessId}`}))`
+      const currentBal = await getLedgerBalanceTx(tx, params.businessId)
       if (amount > currentBal) {
         throw new Error('INSUFFICIENT_BALANCE')
       }
@@ -844,17 +852,13 @@ export async function reviewPayoutForAdmin(params: {
     })
 
     if (params.decision === 'REJECTED') {
-      const last = await tx.ledgerEntry.findFirst({
-        where: { businessId: existing.businessId },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        select: { balanceAfterToman: true },
-      })
+      const currentBal = await getLedgerBalanceTx(tx, existing.businessId)
       await tx.ledgerEntry.create({
         data: {
           businessId: existing.businessId,
           entryType: 'MERCHANT_CREDIT',
           amountToman: existing.amountToman,
-          balanceAfterToman: (last?.balanceAfterToman ?? 0) + existing.amountToman,
+          balanceAfterToman: currentBal + existing.amountToman,
         },
       })
     }
@@ -1267,12 +1271,7 @@ export async function verifyPaymentByAuthority(params: {
       data: { status: 'VERIFIED', refId: gwRes.refId },
     })
 
-    const lastLedger = await tx.ledgerEntry.findFirst({
-      where: { businessId: existing.businessId },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      select: { balanceAfterToman: true },
-    })
-    const bal0 = lastLedger?.balanceAfterToman ?? 0
+    const bal0 = await getLedgerBalanceTx(tx, existing.businessId)
     const bal1 = bal0 + existing.amountToman
     await tx.ledgerEntry.create({
       data: {
@@ -1380,6 +1379,46 @@ export async function verifyPaymentByAuthority(params: {
   }
 }
 
+export async function deleteMembershipPlanForBusiness(
+  planId: string,
+  userId: string,
+): Promise<{ deleted?: boolean; businessId?: string; nameFa?: string; error?: string; status?: number }> {
+  if (!(await isDatabaseReady())) {
+    const state = getFinanceMemState()
+    const existing = state.membershipPlans.get(planId)
+    if (!existing) return { error: 'پلن عضویت یافت نشد.', status: 404 }
+    const member = await requireBusinessRole(existing.businessId, userId, Array.from(ADMIN_ROLES))
+    if (!member) return { error: 'دسترسی غیرمجاز.', status: 403 }
+    const hasActive = Array.from(state.customerMemberships.values()).some(
+      (m) => m.planId === planId && m.status === 'ACTIVE',
+    )
+    if (hasActive) {
+      return {
+        error: 'این پلن دارای عضو فعال است؛ به‌جای حذف، آن را غیرفعال کنید.',
+        status: 409,
+      }
+    }
+    state.membershipPlans.delete(planId)
+    return { deleted: true, businessId: existing.businessId, nameFa: existing.nameFa }
+  }
+
+  const existing = await prisma.membershipPlan.findUnique({ where: { id: planId } })
+  if (!existing) return { error: 'پلن عضویت یافت نشد.', status: 404 }
+  const member = await requireBusinessRole(existing.businessId, userId, Array.from(ADMIN_ROLES))
+  if (!member) return { error: 'دسترسی غیرمجاز.', status: 403 }
+  const activeCount = await prisma.customerMembership.count({
+    where: { planId, status: 'ACTIVE' },
+  })
+  if (activeCount > 0) {
+    return {
+      error: 'این پلن دارای عضو فعال است؛ به‌جای حذف، آن را غیرفعال کنید.',
+      status: 409,
+    }
+  }
+  await prisma.membershipPlan.delete({ where: { id: planId } })
+  return { deleted: true, businessId: existing.businessId, nameFa: existing.nameFa }
+}
+
 export async function recordCashFeeForBooking(params: {
   bookingId: string
   businessId: string
@@ -1461,18 +1500,14 @@ export async function recordCashFeeForBooking(params: {
       },
     })
     if (fee > 0) {
-      const last = await tx.ledgerEntry.findFirst({
-        where: { businessId: params.businessId },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        select: { balanceAfterToman: true },
-      })
+      const currentBal = await getLedgerBalanceTx(tx, params.businessId)
       await tx.ledgerEntry.create({
         data: {
           businessId: params.businessId,
           transactionId: created.id,
           entryType: 'CASH_FEE_OWED',
           amountToman: -fee,
-          balanceAfterToman: (last?.balanceAfterToman ?? 0) - fee,
+          balanceAfterToman: currentBal - fee,
         },
       })
     }
@@ -1561,18 +1596,14 @@ export async function recordCashFeeForMembership(params: {
       },
     })
     if (fee > 0) {
-      const last = await tx.ledgerEntry.findFirst({
-        where: { businessId: params.businessId },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        select: { balanceAfterToman: true },
-      })
+      const currentBal = await getLedgerBalanceTx(tx, params.businessId)
       await tx.ledgerEntry.create({
         data: {
           businessId: params.businessId,
           transactionId: created.id,
           entryType: 'CASH_FEE_OWED',
           amountToman: -fee,
-          balanceAfterToman: (last?.balanceAfterToman ?? 0) - fee,
+          balanceAfterToman: currentBal - fee,
         },
       })
     }
@@ -1628,6 +1659,12 @@ export async function createMembershipPlanForBusiness(
   if (!member) return { error: 'دسترسی غیرمجاز.', status: 403 }
 
   if (!(await isDatabaseReady())) {
+    if (input.branchId) {
+      const br = getTenantMemState().branches.get(input.branchId)
+      if (!br || br.businessId !== businessId) {
+        return { error: 'شعبهٔ انتخاب‌شده متعلق به این کسب‌وکار نیست.', status: 400 }
+      }
+    }
     const now = new Date()
     const plan: MembershipPlanRecord = {
       id: crypto.randomUUID(),
@@ -1647,6 +1684,16 @@ export async function createMembershipPlanForBusiness(
     }
     getFinanceMemState().membershipPlans.set(plan.id, plan)
     return { plan }
+  }
+
+  if (input.branchId) {
+    const br = await prisma.branch.findUnique({
+      where: { id: input.branchId },
+      select: { businessId: true },
+    })
+    if (!br || br.businessId !== businessId) {
+      return { error: 'شعبهٔ انتخاب‌شده متعلق به این کسب‌وکار نیست.', status: 400 }
+    }
   }
 
   const row = await prisma.membershipPlan.create({
@@ -2158,17 +2205,13 @@ export async function grantQualifyingReferralReward(referredUserId: string): Pro
       select: { id: true },
     })
     if (biz && r.rewardType === 'WALLET_CREDIT') {
-      const last = await prisma.ledgerEntry.findFirst({
-        where: { businessId: biz.id },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        select: { balanceAfterToman: true },
-      })
+      const currentBal = await getLedgerBalanceTx(prisma, biz.id)
       await prisma.ledgerEntry.create({
         data: {
           businessId: biz.id,
           entryType: 'REFERRAL_BONUS',
           amountToman: r.rewardValue,
-          balanceAfterToman: (last?.balanceAfterToman ?? 0) + r.rewardValue,
+          balanceAfterToman: currentBal + r.rewardValue,
         },
       })
     }
@@ -2187,10 +2230,20 @@ export async function getBusinessAnalyticsReport(params: {
   branchId?: string | null
   staffMemberId?: string | null
 }) {
-  const member = await requireBusinessRole(params.businessId, params.userId, Array.from(ADMIN_ROLES))
+  const member = await requireBusinessRole(params.businessId, params.userId, [
+    'OWNER',
+    'ADMIN',
+    'BRANCH_MANAGER',
+  ])
   if (!member) {
     return { error: 'دسترسی غیرمجاز به گزارش‌ها.', status: 403 as const }
   }
+
+  const scope = resolveEffectiveBranchScope(member, params.branchId)
+  if (!scope.allowed) {
+    return { error: 'شما فقط به گزارش شعبهٔ تحت مدیریت خود دسترسی دارید.', status: 403 as const }
+  }
+  params = { ...params, branchId: scope.branchId }
 
   const services = await listServicesForHost('', params.businessId)
   const priceByService = new Map(services.map((s) => [s.id, s.priceToman]))
@@ -2314,7 +2367,7 @@ export async function getBusinessAnalyticsReport(params: {
   }
 
   const activeBookings = bookingRows.filter(
-    (b) => b.status !== 'cancelled' && b.status !== 'rejected',
+    (b) => b.status !== 'cancelled' && b.status !== 'rejected' && b.status !== 'no_show',
   )
 
   const staffMap = new Map<
@@ -2387,7 +2440,11 @@ export async function getBusinessAnalyticsReport(params: {
     summary: {
       totalBookings: bookingRows.length,
       activeBookings: activeBookings.length,
-      confirmedCount: bookingRows.filter((b) => b.status === 'confirmed').length,
+      confirmedCount: bookingRows.filter(
+        (b) => b.status === 'confirmed' || b.status === 'completed',
+      ).length,
+      completedCount: bookingRows.filter((b) => b.status === 'completed').length,
+      noShowCount: bookingRows.filter((b) => b.status === 'no_show').length,
       pendingApprovalCount: bookingRows.filter((b) => b.status === 'PENDING_APPROVAL').length,
       cancelledOrRejectedCount: bookingRows.filter(
         (b) => b.status === 'cancelled' || b.status === 'rejected',

@@ -3,15 +3,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { BarChart3, CalendarRange, Download, Percent, TrendingUp, UserPlus, XCircle } from 'lucide-react'
+import { MonthlyTrendChart } from '@/components/dashboard/monthly-trend-chart'
 import { useWorkspace } from '@/components/dashboard/workspace-context'
 import { JalaliDatePicker } from '@/components/ui/jalali-date-picker'
 import { formatJalali, toJalaliDisplay, toPersianDigits } from '@/lib/jalali/adapter'
 import { fa } from '@/lib/translations/fa'
-
-interface BusinessItem {
-  id: string
-  name: string
-}
 
 interface BranchItem {
   id: string
@@ -118,8 +114,16 @@ function formatToman(n: number): string {
 }
 
 export default function ReportsDashboardPage() {
-  const [businesses, setBusinesses] = useState<BusinessItem[]>([])
-  const [selectedBusinessId, setSelectedBusinessId] = useState('')
+  const {
+    businesses,
+    activeBusinessId,
+    setActiveBusinessId,
+    loadingWorkspaces,
+  } = useWorkspace()
+  const selectedBusinessId =
+    activeBusinessId && businesses.some((b) => b.id === activeBusinessId)
+      ? activeBusinessId
+      : businesses[0]?.id || ''
   const [branches, setBranches] = useState<BranchItem[]>([])
   const [staff, setStaff] = useState<StaffItem[]>([])
 
@@ -132,7 +136,7 @@ export default function ReportsDashboardPage() {
 
   const [report, setReport] = useState<ReportData | null>(null)
   const [monthlyReport, setMonthlyReport] = useState<MonthlyReportResponse | null>(null)
-  const [loading, setLoading] = useState(true)
+  const loading = loadingWorkspaces
   const reportSeqRef = useRef(0)
 
   const loadFilters = useCallback(async (bizId: string) => {
@@ -198,47 +202,28 @@ export default function ReportsDashboardPage() {
     [buildMonthlyQuery, buildQuery],
   )
 
-  const { activeBusinessId } = useWorkspace()
-
   useEffect(() => {
-    let active = true
-    fetch('/api/v1/businesses', { credentials: 'include' })
-      .then((r) => r.json())
-      .then((data) => {
-        if (!active) return
-        const list: BusinessItem[] = Array.isArray(data.businesses) ? data.businesses : []
-        setBusinesses(list)
-        if (list.length > 0) {
-          const preferred =
-            activeBusinessId && list.some((b) => b.id === activeBusinessId)
-              ? activeBusinessId
-              : list[0].id
-          setSelectedBusinessId(preferred)
-          loadFilters(preferred)
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
+    setBranchId('')
+    setStaffMemberId('')
+    setReport(null)
+    setMonthlyReport(null)
+    if (selectedBusinessId) {
+      void loadFilters(selectedBusinessId)
+    } else {
+      setBranches([])
+      setStaff([])
     }
-  }, [activeBusinessId, loadFilters])
+  }, [selectedBusinessId, loadFilters])
 
   useEffect(() => {
     if (selectedBusinessId) {
-      loadReport(selectedBusinessId)
+      void loadReport(selectedBusinessId)
     }
   }, [selectedBusinessId, loadReport])
 
   if (loading) {
     return <div className="surface p-8 text-center text-sm text-slate-500">در حال بارگذاری...</div>
   }
-
-  const maxMonthlyNet = Math.max(
-    1,
-    ...(monthlyReport?.months.map((m) => m.netRevenueToman) ?? [0]),
-  )
 
   return (
     <div className="space-y-6">
@@ -253,10 +238,9 @@ export default function ReportsDashboardPage() {
             <select
               value={selectedBusinessId}
               onChange={(e) => {
-                setSelectedBusinessId(e.target.value)
+                setActiveBusinessId(e.target.value)
                 setBranchId('')
                 setStaffMemberId('')
-                loadFilters(e.target.value)
               }}
               className="field max-w-xs"
               data-testid="reports-business-select"
@@ -466,28 +450,7 @@ export default function ReportsDashboardPage() {
               </div>
             )}
 
-            {/* Clean proportional monthly revenue bar strip */}
-            <div className="mt-5 grid grid-cols-3 gap-3 sm:grid-cols-6">
-              {monthlyReport.months.slice(-6).map((m) => {
-                const ratio = Math.round((m.netRevenueToman / maxMonthlyNet) * 100)
-                return (
-                  <div key={m.monthKey} className="rounded-xl border border-slate-100 p-3">
-                    <div className="flex h-16 items-end">
-                      <div
-                        className="w-full rounded-md bg-primary/80 transition-all"
-                        style={{ height: `${Math.max(ratio, m.totalBookings > 0 ? 12 : 4)}%` }}
-                      />
-                    </div>
-                    <p className="mt-2 truncate text-[11px] font-semibold text-slate-700">
-                      {m.monthLabelFa}
-                    </p>
-                    <p className="text-[11px] text-slate-500 tabular-nums">
-                      {toPersianDigits(String(m.totalBookings))} نوبت
-                    </p>
-                  </div>
-                )
-              })}
-            </div>
+            <MonthlyTrendChart months={monthlyReport.months} />
           </div>
 
           <div className="table-shell overflow-x-auto">

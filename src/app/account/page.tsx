@@ -53,10 +53,18 @@ interface AccountBookingItem {
   paymentStatus: string
   netAmountToman: number
   rejectionReason: string | null
+  bookingOrigin?: string | null
+  meetingUrl?: string | null
+  checkedInAt?: string | null
   jalaliDate: string
   timeLabel: string
   rescheduleRequests: RescheduleRequestSummary[]
   createdAt: string
+}
+
+function safeMeetingHref(url?: string | null): string | null {
+  if (!url) return null
+  return /^https?:\/\//i.test(url.trim()) ? url.trim() : null
 }
 
 interface CustomerProfileSummary {
@@ -77,6 +85,7 @@ const PAYMENT_METHOD_LABELS: Record<string, string> = {
 const RESCHEDULE_STATUS_LABELS: Record<string, string> = {
   PENDING: 'در انتظار تایید کسب‌وکار',
   APPROVED: 'تاییدشده',
+  DECLINED: 'ردشده',
   REJECTED: 'ردشده',
 }
 
@@ -94,7 +103,23 @@ function getBookingStatusMeta(status: string): {
       kind: 'confirmed',
     }
   }
-  if (status === 'pending') {
+  if (status === 'completed') {
+    return {
+      label: 'انجام‌شده',
+      textClass: 'text-sky-700',
+      boxClass: 'border-sky-200 bg-sky-50/70',
+      kind: 'confirmed',
+    }
+  }
+  if (status === 'no_show') {
+    return {
+      label: 'عدم حضور',
+      textClass: 'text-slate-700',
+      boxClass: 'border-slate-300 bg-slate-100',
+      kind: 'cancelled',
+    }
+  }
+  if (status === 'pending' || status === 'PENDING_APPROVAL') {
     return {
       label: 'در انتظار تایید کسب‌وکار',
       textClass: 'text-amber-800',
@@ -172,11 +197,14 @@ export default function CustomerBookingsPage() {
     let pending = 0
     let closed = 0
     for (const b of bookings) {
+      const isPending = b.status === 'pending' || b.status === 'PENDING_APPROVAL'
       const isClosed =
         b.status === 'cancelled' ||
         b.status === 'rejected' ||
+        b.status === 'completed' ||
+        b.status === 'no_show' ||
         new Date(b.endTime).getTime() < now
-      if (b.status === 'pending') pending += 1
+      if (isPending) pending += 1
       if (isClosed) closed += 1
       else upcoming += 1
     }
@@ -186,12 +214,16 @@ export default function CustomerBookingsPage() {
   const filteredBookings = useMemo(() => {
     const now = Date.now()
     if (filterTab === 'all') return bookings
-    if (filterTab === 'pending') return bookings.filter((b) => b.status === 'pending')
+    if (filterTab === 'pending') {
+      return bookings.filter((b) => b.status === 'pending' || b.status === 'PENDING_APPROVAL')
+    }
     if (filterTab === 'closed') {
       return bookings.filter(
         (b) =>
           b.status === 'cancelled' ||
           b.status === 'rejected' ||
+          b.status === 'completed' ||
+          b.status === 'no_show' ||
           new Date(b.endTime).getTime() < now,
       )
     }
@@ -199,6 +231,8 @@ export default function CustomerBookingsPage() {
       (b) =>
         b.status !== 'cancelled' &&
         b.status !== 'rejected' &&
+        b.status !== 'completed' &&
+        b.status !== 'no_show' &&
         new Date(b.endTime).getTime() >= now,
     )
   }, [bookings, filterTab])
@@ -488,7 +522,11 @@ export default function CustomerBookingsPage() {
                 {filteredBookings.map((item) => {
                   const statusMeta = getBookingStatusMeta(item.status)
                   const isTerminal =
-                    item.status === 'cancelled' || item.status === 'rejected'
+                    item.status === 'cancelled' ||
+                    item.status === 'rejected' ||
+                    item.status === 'completed' ||
+                    item.status === 'no_show'
+                  const meetingHref = safeMeetingHref(item.meetingUrl)
                   const amountText =
                     item.netAmountToman > 0
                       ? `${toPersianDigits(
@@ -588,6 +626,21 @@ export default function CustomerBookingsPage() {
                           </div>
                         </div>
                       </dl>
+
+                      {meetingHref && !isTerminal ? (
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50/70 px-3.5 py-2.5 text-xs text-sky-900">
+                          <span className="font-semibold">لینک جلسه آنلاین آماده است</span>
+                          <a
+                            href={meetingHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-bold text-sky-700 hover:underline"
+                          >
+                            ورود به جلسه
+                            <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                          </a>
+                        </div>
+                      ) : null}
 
                       {item.rejectionReason ? (
                         <div className="mt-3 rounded-xl border border-red-200 bg-red-50/60 px-3.5 py-2 text-xs text-red-800">

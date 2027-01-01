@@ -11,6 +11,8 @@ import {
 } from '@/lib/tenants/repository'
 import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
 
+import { hashAccessPasscode } from '@/lib/tenants/passcode'
+
 const updateBusinessSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
   slug: z.string().trim().min(3).max(45).optional(),
@@ -23,7 +25,13 @@ const updateBusinessSchema = z.object({
   requiresApprovalDefault: z.boolean().optional(),
   allowCashPayment: z.boolean().optional(),
   allowOnlinePayment: z.boolean().optional(),
+  accessPasscode: z.string().trim().max(40).nullable().optional(),
 })
+
+function sanitizeBusinessForAdmin<T extends { accessPasscodeHash?: string | null }>(biz: T) {
+  const { accessPasscodeHash, ...rest } = biz
+  return { ...rest, hasAccessPasscode: Boolean(accessPasscodeHash) }
+}
 
 export async function GET(
   req: NextRequest,
@@ -49,7 +57,12 @@ export async function GET(
     return NextResponse.json({ error: 'کسب‌وکار یافت نشد.' }, { status: 404 })
   }
 
-  return NextResponse.json({ business, branches, staff, myRole: member.role })
+  return NextResponse.json({
+    business: sanitizeBusinessForAdmin(business),
+    branches,
+    staff,
+    myRole: member.role,
+  })
 }
 
 export async function PATCH(
@@ -72,8 +85,20 @@ export async function PATCH(
     }
 
     const previousBusiness = await getBusinessById(params.id)
+    const { accessPasscode, ...restPatch } = parsed.data
+    const dbPatch: Parameters<typeof updateBusinessForAdmin>[2] = {
+      ...restPatch,
+      ...(accessPasscode !== undefined
+        ? {
+            accessPasscodeHash:
+              accessPasscode && accessPasscode.length > 0
+                ? hashAccessPasscode(accessPasscode)
+                : null,
+          }
+        : {}),
+    }
 
-    const result = await updateBusinessForAdmin(params.id, session.id, parsed.data)
+    const result = await updateBusinessForAdmin(params.id, session.id, dbPatch)
     if (result.error) {
       return NextResponse.json({ error: result.error }, { status: result.status || 400 })
     }
@@ -152,7 +177,10 @@ export async function PATCH(
       })
     }
 
-    return NextResponse.json({ success: true, business: result.business })
+    return NextResponse.json({
+      success: true,
+      business: result.business ? sanitizeBusinessForAdmin(result.business) : undefined,
+    })
   } catch (err) {
     console.error('update-business error:', err)
     return NextResponse.json({ error: 'خطا در بروزرسانی کسب‌وکار.' }, { status: 500 })

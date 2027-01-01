@@ -9,9 +9,12 @@ import {
   BellRing,
   Building2,
   Calendar,
+  Check,
   Clock,
   Contact,
+  Copy,
   Dumbbell,
+  ExternalLink,
   Gift,
   History,
   Layers,
@@ -112,19 +115,41 @@ function DashboardShell({
 }) {
   const pathname = usePathname()
   const router = useRouter()
-  const { businesses, myRole, loadingWorkspaces } = useWorkspace()
+  const { businesses, activeBusiness, myRole, loadingWorkspaces } = useWorkspace()
+  const [copiedSlug, setCopiedSlug] = useState(false)
 
   const handleLogout = async () => {
     await logoutClient()
     router.replace('/auth')
   }
 
+  const handleCopyStorefrontLink = async () => {
+    if (!activeBusiness?.slug) return
+    const url = `${window.location.origin}/${activeBusiness.slug}`
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopiedSlug(true)
+      window.setTimeout(() => setCopiedSlug(false), 1800)
+    } catch {
+      // Clipboard unavailable in restricted contexts
+    }
+  }
+
   const isActive = (href: string) =>
     href === '/dashboard' ? pathname === href : pathname.startsWith(href)
 
   const hasAnyBusiness = businesses.length > 0
+  const safePersonalHrefs = new Set([
+    '/dashboard',
+    '/dashboard/bookings',
+    '/dashboard/availability',
+    '/dashboard/profile',
+    '/settings/notifications',
+  ])
   const baseNav = NAV.filter((item) => {
-    if (loadingWorkspaces) return true
+    if (loadingWorkspaces) {
+      return safePersonalHrefs.has(item.href)
+    }
     if (!hasAnyBusiness) {
       return (
         item.href === '/dashboard' ||
@@ -233,12 +258,41 @@ function DashboardShell({
               <Plus className="h-4 w-4" aria-hidden />
               راه‌اندازی کسب‌وکار جدید
             </a>
-            <a
-              href="/book/demo"
-              className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
-            >
-              مشاهدهٔ صفحهٔ رزرو نمونه
-            </a>
+            {activeBusiness?.slug ? (
+              <div className="flex items-center gap-1.5">
+                <a
+                  href={`/${encodeURIComponent(activeBusiness.slug)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                  data-testid="sidebar-storefront-link"
+                >
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+                  <span className="truncate">صفحهٔ رزرو عمومی</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={handleCopyStorefrontLink}
+                  title="کپی لینک صفحهٔ رزرو"
+                  aria-label="کپی لینک صفحهٔ رزرو"
+                  data-testid="sidebar-copy-link-btn"
+                  className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-primary"
+                >
+                  {copiedSlug ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" aria-hidden />
+                  )}
+                </button>
+              </div>
+            ) : (
+              <a
+                href="/book/demo"
+                className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              >
+                مشاهدهٔ صفحهٔ رزرو نمونه
+              </a>
+            )}
             <button
               type="button"
               onClick={handleLogout}

@@ -273,13 +273,26 @@ test.describe('Phase P5 — Multi-Business, Multi-Admin, Operator RBAC & Verifie
     expect(actions.has('INVITATION_ACCEPTED')).toBe(true)
     expect(actions.has('SECURITY_ROLE_ESCALATION_DENIED')).toBe(true)
 
-    // 4. Owner performs atomic ownership transfer to co-admin
+    // 4. Missing confirmText must be rejected with 400
+    const missingConfirmRes = await page.request.post(
+      `/api/v1/businesses/${business.id}/transfer-ownership`,
+      {
+        data: {
+          targetMemberId: coAdminMemberId,
+          demotePreviousOwnerTo: 'ADMIN',
+        },
+      },
+    )
+    expect(missingConfirmRes.status()).toBe(400)
+
+    // Owner performs atomic ownership transfer to co-admin with explicit confirmation
     const transferRes = await page.request.post(
       `/api/v1/businesses/${business.id}/transfer-ownership`,
       {
         data: {
           targetMemberId: coAdminMemberId,
           demotePreviousOwnerTo: 'ADMIN',
+          confirmText: 'TRANSFER',
         },
       },
     )
@@ -295,6 +308,7 @@ test.describe('Phase P5 — Multi-Business, Multi-Admin, Operator RBAC & Verifie
         data: {
           targetMemberId: ownerMember.id,
           demotePreviousOwnerTo: 'ADMIN',
+          confirmText: 'TRANSFER',
         },
       },
     )

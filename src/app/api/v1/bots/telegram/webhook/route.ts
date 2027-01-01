@@ -7,6 +7,7 @@ import {
   handleTelegramUpdate,
   type TelegramUpdate,
 } from '@/lib/bots/telegram'
+import { extractRequestIp } from '@/lib/events/dispatcher'
 
 export const dynamic = 'force-dynamic'
 
@@ -37,7 +38,8 @@ export async function POST(req: NextRequest) {
       process.env.NEXT_PUBLIC_APP_URL?.trim() ||
       `${req.nextUrl.protocol}//${req.nextUrl.host}`
 
-    const reply = await handleTelegramUpdate(update, origin)
+    const ipAddress = extractRequestIp(req)
+    const reply = await handleTelegramUpdate(update, origin, { ipAddress })
     await dispatchTelegramReplyIfConfigured(reply)
 
     return NextResponse.json({ ok: true, reply })

@@ -254,6 +254,7 @@ export default function StaffPage() {
         body: JSON.stringify({
           targetMemberId: transferTargetId,
           demotePreviousOwnerTo: transferDemoteTo,
+          confirmText: 'TRANSFER',
         }),
       })
       const data = await res.json().catch(() => ({}))

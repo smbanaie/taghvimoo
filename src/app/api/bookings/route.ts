@@ -48,6 +48,7 @@ import {
   validateCouponCode,
 } from '@/lib/finance/repository'
 import { dispatchDomainEvent, extractRequestIp } from '@/lib/events/dispatcher'
+import { verifyAccessPasscode } from '@/lib/tenants/passcode'
 
 const createBookingSchema = z.object({
   eventTypeId: z.string().trim().min(1, 'انتخاب خدمت الزامی است.'),
@@ -66,6 +67,9 @@ const createBookingSchema = z.object({
   sourceChannel: z
     .enum(['WEB', 'MOBILE_ANDROID', 'MOBILE_IOS', 'TELEGRAM', 'INSTAGRAM'])
     .optional(),
+  bookingOrigin: z.enum(['WALK_IN', 'PHONE', 'STAFF', 'ONLINE']).optional(),
+  notes: z.string().trim().max(1000).optional(),
+  accessCode: z.string().trim().max(40).optional(),
 })
 
 function timeLabel(date: Date): string {
@@ -113,6 +117,10 @@ function serializeBooking(
     platformFeeToman: booking.platformFeeToman ?? 0,
     customerMembershipId: booking.customerMembershipId ?? null,
     sourceChannel: booking.sourceChannel ?? 'WEB',
+    bookingOrigin: booking.bookingOrigin ?? null,
+    meetingUrl: booking.meetingUrl ?? null,
+    checkedInAt: booking.checkedInAt ? booking.checkedInAt.toISOString() : null,
+    notes: booking.notes ?? null,
     rejectionReason: booking.rejectionReason ?? null,
     intakeAnswers: booking.intakeAnswers ?? [],
     rescheduleRequests,
@@ -120,6 +128,12 @@ function serializeBooking(
     timeLabel: timeLabel(booking.startTime),
     createdAt: booking.createdAt.toISOString(),
   }
+}
+
+function csvCell(value: unknown): string {
+  const s = String(value ?? '')
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s
+  return `"${safe.replace(/"/g, '""')}"`
 }
 
 function unauthorized() {
@@ -198,6 +212,10 @@ async function loadBookings(
       platformFeeToman: row.platformFeeToman,
       couponId: row.couponId,
       customerMembershipId: row.customerMembershipId,
+      meetingUrl: row.meetingUrl,
+      checkedInAt: row.checkedInAt,
+      bookingOrigin: row.bookingOrigin,
+      notes: row.notes,
       rejectionReason: row.rejectionReason,
       intakeAnswers: row.intakeAnswers.map((a) => ({
         fieldId: a.fieldId,
@@ -287,10 +305,58 @@ export async function GET(req: NextRequest) {
       activeEventTypes: await countActiveServicesForHost(session.id),
     }
 
+    const serialized = rows.map(({ booking, rescheduleRequests }) =>
+      serializeBooking(booking, rescheduleRequests),
+    )
+
+    if (req.nextUrl.searchParams.get('format') === 'csv') {
+      const header = [
+        'تاریخ شمسی',
+        'ساعت',
+        'مشتری',
+        'شماره همراه',
+        'خدمت',
+        'متخصص',
+        'وضعیت',
+        'روش پرداخت',
+        'وضعیت پرداخت',
+        'مبلغ خالص (تومان)',
+        'کانال',
+        'حضور',
+      ]
+      const lines = [
+        header.map(csvCell).join(','),
+        ...serialized.map((b) =>
+          [
+            b.jalaliDate,
+            b.timeLabel,
+            b.attendeeName,
+            b.attendeePhone,
+            b.eventTitle,
+            b.staffName || '',
+            b.status,
+            b.paymentMethod,
+            b.paymentStatus,
+            b.netAmountToman,
+            b.bookingOrigin || b.sourceChannel,
+            b.checkedInAt ? 'حاضر' : '',
+          ]
+            .map(csvCell)
+            .join(','),
+        ),
+      ]
+      return new NextResponse('\ufeff' + lines.join('\n'), {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="bookings.csv"',
+          'Cache-Control': 'no-store',
+        },
+      })
+    }
+
     return NextResponse.json({
-      bookings: rows.map(({ booking, rescheduleRequests }) =>
-        serializeBooking(booking, rescheduleRequests),
-      ),
+      bookings: serialized,
       stats,
     })
   } catch (err) {
@@ -330,8 +396,16 @@ export async function POST(req: NextRequest) {
       customerMembershipId,
       gateway,
       sourceChannel,
+      bookingOrigin,
+      notes,
+      accessCode,
     } = parsed.data
     const finalSourceChannel = sourceChannel ?? 'WEB'
+    const finalBookingOrigin = bookingOrigin ?? 'ONLINE'
+    const isStaffManualOrigin =
+      finalBookingOrigin === 'WALK_IN' ||
+      finalBookingOrigin === 'PHONE' ||
+      finalBookingOrigin === 'STAFF'
 
     const start = new Date(startTime)
     if (isNaN(start.getTime())) {
@@ -357,6 +431,45 @@ export async function POST(req: NextRequest) {
     const durationMinutes = eventType.durationMinutes
     const serverEnd = new Date(start.getTime() + durationMinutes * 60000)
 
+    if (isStaffManualOrigin) {
+      if (!session) {
+        return NextResponse.json(
+          { error: 'برای ثبت نوبت حضوری یا تلفنی باید وارد حساب شوید.' },
+          { status: 401 },
+        )
+      }
+      if (eventType.businessId) {
+        const staffMember = await requireBusinessRole(eventType.businessId, session.id)
+        if (!staffMember && hostId !== session.id) {
+          return NextResponse.json(
+            { error: 'دسترسی ثبت نوبت حضوری برای این کسب‌وکار را ندارید.' },
+            { status: 403 },
+          )
+        }
+      } else if (hostId !== session.id) {
+        return NextResponse.json(
+          { error: 'دسترسی ثبت نوبت حضوری برای این خدمت را ندارید.' },
+          { status: 403 },
+        )
+      }
+    } else if (eventType.businessId) {
+      const targetBiz = await getBusinessById(eventType.businessId)
+      if (targetBiz?.accessPasscodeHash) {
+        const isMember = session
+          ? Boolean(await requireBusinessRole(eventType.businessId, session.id))
+          : false
+        if (!isMember && !verifyAccessPasscode(accessCode, targetBiz.accessPasscodeHash)) {
+          return NextResponse.json(
+            {
+              error: 'برای ثبت نوبت در این کسب‌وکار خصوصی، وارد کردن رمز دسترسی معتبر الزامی است.',
+              requiresPasscode: true,
+            },
+            { status: 403 },
+          )
+        }
+      }
+    }
+
     if (endTime) {
       const clientEnd = new Date(endTime)
       if (isNaN(clientEnd.getTime()) || Math.abs(clientEnd.getTime() - serverEnd.getTime()) > 60_000) {
@@ -377,7 +490,9 @@ export async function POST(req: NextRequest) {
         )?.timezone
       : null
 
-    const minLeadMinutes = (eventType as { bookingMinLead?: number }).bookingMinLead ?? 0
+    const minLeadMinutes = isStaffManualOrigin
+      ? 0
+      : ((eventType as { bookingMinLead?: number }).bookingMinLead ?? 0)
     const availabilityCheck = await validateBookingWindowAndAvailability({
       hostId,
       eventTypeId: eventType.id,
@@ -668,7 +783,10 @@ export async function POST(req: NextRequest) {
       const id = crypto.randomUUID()
       const jalaliDate = formatJalali(toJalaliDisplay(start))
       const titleFa = eventType.titleFa || eventType.title
-      const initialStatus = eventType.requiresApproval ? 'PENDING_APPROVAL' : 'confirmed'
+      const initialStatus =
+        isStaffManualOrigin || !eventType.requiresApproval ? 'confirmed' : 'PENDING_APPROVAL'
+      const serviceMeetingUrl =
+        (eventType as { meetingUrl?: string | null }).meetingUrl ?? null
 
       const booking: BookingRecord = {
         id,
@@ -677,7 +795,7 @@ export async function POST(req: NextRequest) {
         branchId: branchId ?? eventType.branchId ?? null,
         staffMemberId: assignedStaffId,
         staffName: assignedStaffName,
-        customerId: session?.id ?? null,
+        customerId: isStaffManualOrigin ? null : (session?.id ?? null),
         eventTypeId: eventType.id,
         eventTitle: titleFa,
         attendeeName,
@@ -697,6 +815,9 @@ export async function POST(req: NextRequest) {
         couponId: appliedCouponId,
         customerMembershipId: appliedMembershipId,
         sourceChannel: finalSourceChannel,
+        bookingOrigin: finalBookingOrigin,
+        meetingUrl: serviceMeetingUrl,
+        notes: notes || null,
         intakeAnswers: validatedIntakeAnswers,
         jalaliDateFa: jalaliDate,
         createdAt: new Date(),
@@ -759,7 +880,7 @@ export async function POST(req: NextRequest) {
               businessId: eventType.businessId ?? null,
               branchId: branchId ?? eventType.branchId ?? null,
               staffMemberId: txStaffId,
-              customerId: session?.id ?? null,
+              customerId: isStaffManualOrigin ? null : (session?.id ?? null),
               attendeeName,
               attendeePhone,
               attendeeEmail: attendeeEmail || null,
@@ -767,6 +888,9 @@ export async function POST(req: NextRequest) {
               endTime: end,
               status: initialStatus,
               sourceChannel: finalSourceChannel,
+              bookingOrigin: finalBookingOrigin,
+              meetingUrl: serviceMeetingUrl,
+              notes: notes || null,
               paymentMethod: finalPaymentMethod,
               paymentStatus: finalPaymentStatus,
               grossAmountToman,
@@ -842,6 +966,12 @@ export async function POST(req: NextRequest) {
 
     let paymentUrl: string | null = null
     let authority: string | null = null
+    const serviceDepositPercent =
+      (eventType as { depositPercent?: number }).depositPercent ?? 0
+    const chargeableOnlineAmount =
+      serviceDepositPercent > 0 && serviceDepositPercent < 100 && netAmountToman > 0
+        ? Math.min(netAmountToman, Math.max(100, Math.round((netAmountToman * serviceDepositPercent) / 100)))
+        : netAmountToman
 
     if (eventType.businessId && netAmountToman > 0) {
       if (finalPaymentMethod === 'CASH') {
@@ -856,14 +986,17 @@ export async function POST(req: NextRequest) {
         const origin =
           process.env.NEXT_PUBLIC_APP_URL?.trim() ||
           `${req.nextUrl.protocol}//${req.nextUrl.host}`
+        const isDeposit = chargeableOnlineAmount < netAmountToman
         const gwInit = await initiateOnlinePayment({
           bookingId: id,
           businessId: eventType.businessId,
           customerId: session?.id ?? null,
           customerPhone: attendeePhone,
           gateway,
-          amountToman: netAmountToman,
-          description: `رزرو ${titleFa} — ${attendeeName}`,
+          amountToman: chargeableOnlineAmount,
+          description: isDeposit
+            ? `بیعانه (${serviceDepositPercent}٪) رزرو ${titleFa} — ${attendeeName}`
+            : `رزرو ${titleFa} — ${attendeeName}`,
           callbackUrl: `${origin}/api/v1/payments/verify`,
         })
         paymentUrl = gwInit.paymentUrl
@@ -928,6 +1061,8 @@ export async function POST(req: NextRequest) {
       booking: serializeBooking(booking),
       paymentUrl,
       authority,
+      depositPercent: serviceDepositPercent > 0 ? serviceDepositPercent : 0,
+      chargeableAmountToman: finalPaymentMethod === 'ONLINE' ? chargeableOnlineAmount : netAmountToman,
     })
   } catch (err) {
     console.error('create-booking error:', err)

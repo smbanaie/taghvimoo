@@ -342,6 +342,27 @@ export const fa = {
     platformSubtitle:
       'روند ماهانهٔ ثبت‌نام کاربران، ایجاد کسب‌وکارهای جدید، عضویت‌ها، لغو نوبت‌ها و درآمد کارمزد ۱٪.',
     exportCsv: 'خروجی اکسل گزارش ماهانه (CSV)',
+    chart: {
+      title: 'روند ماهانهٔ درآمد خالص و نوبت‌های تاییدشده',
+      subtitle: 'مقایسهٔ هم‌زمان فروش خالص (تومان) و تعداد نوبت‌های تاییدشده در بازهٔ انتخابی',
+      revenueLabel: 'درآمد خالص',
+      confirmedLabel: 'نوبت‌های تاییدشده',
+      totalBookingsLabel: 'کل نوبت‌ها',
+      onlineShareLabel: 'آنلاین',
+      cashShareLabel: 'نقدی',
+      modeCombined: 'ترکیبی',
+      modeRevenue: 'درآمد',
+      modeBookings: 'نوبت‌ها',
+      tomanUnit: 'تومان',
+      bookingUnit: 'نوبت',
+      thousandShort: 'هزار',
+      millionShort: 'م',
+      billionShort: 'م‌رد',
+      emptyTitle: 'هنوز داده‌ای برای نمایش روند ثبت نشده است',
+      emptyHint:
+        'پس از ثبت و تایید نوبت‌ها یا دریافت پرداخت‌ها در این بازه، نمودار ماهانه به‌صورت خودکار به‌روزرسانی می‌شود.',
+      loading: 'در حال آماده‌سازی نمودار...',
+    },
   },
 } as const
 

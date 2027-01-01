@@ -71,114 +71,20 @@ test.describe('Phase P4 — OTP-Free Test Login, Telegram/Instagram Bots & Slot 
     await expect(page.locator('[data-testid="otp-input"]')).toBeVisible()
   })
 
-  test('P4-1: Telegram Bot webhook fails closed without secret in production, requires one-time code linking, and Mini App (/tg) creates TELEGRAM bookings', async ({
+  test('P4-1a: Telegram webhook fails closed without secret when unconfigured and Mini App (/tg) creates TELEGRAM bookings', async ({
     page,
   }) => {
-    const tgBookDate = pickUniqueOpenYmd(1)
     const tgMiniDate = pickUniqueOpenYmd(5)
     const tgSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim() || ''
-    const tgHeaders: Record<string, string> = tgSecret
-      ? { 'x-telegram-bot-api-secret-token': tgSecret }
-      : {}
 
-    const startRes = await page.request.post('/api/v1/bots/telegram/webhook', {
-      headers: tgHeaders,
-      data: {
-        update_id: 2001,
-        message: {
-          message_id: 1,
-          chat: { id: 88001122 },
-          from: { id: 88001122, first_name: 'تست' },
-          text: '/start barbershop-farsi',
-        },
-      },
-    })
-
-    if (startRes.status() === 403 && !tgSecret) {
-      // Production mode correctly fails closed when TELEGRAM_WEBHOOK_SECRET is unset
-      expect(startRes.status()).toBe(403)
-    } else {
-      expect(startRes.ok()).toBe(true)
-      const startJson = await startRes.json()
-      expect(startJson.reply.handled).toBe(true)
-      expect(startJson.reply.text).toContain('استودیو پیرایش و زیبایی فرشته')
-
-      // Invalid rollover date (2027-02-31) rejected
-      const badDateRes = await page.request.post('/api/v1/bots/telegram/webhook', {
-        headers: tgHeaders,
+    if (!tgSecret) {
+      const deniedRes = await page.request.post('/api/v1/bots/telegram/webhook', {
         data: {
-          update_id: 2002,
-          message: {
-            message_id: 2,
-            chat: { id: 88001122 },
-            text: '/book barbershop-farsi 2027-02-31 10:00 09123456788',
-          },
+          update_id: Math.floor(Date.now() % 1_000_000_000),
+          message: { message_id: 1, chat: { id: 88001122 }, text: '/start barbershop-farsi' },
         },
       })
-      expect((await badDateRes.json()).reply.bookingId).toBeFalsy()
-
-      // Raw /link <phone> takeover rejected
-      const takeover = await page.request.post('/api/v1/bots/telegram/webhook', {
-        headers: tgHeaders,
-        data: {
-          update_id: 2003,
-          message: {
-            message_id: 3,
-            chat: { id: 666555444 },
-            text: '/link 09127778899',
-          },
-        },
-      })
-      expect((await takeover.json()).reply.text).not.toContain('با موفقیت')
-
-      // Valid /book + one-time code link + approve
-      const botBookRes = await page.request.post('/api/v1/bots/telegram/webhook', {
-        headers: tgHeaders,
-        data: {
-          update_id: 2004,
-          message: {
-            message_id: 4,
-            chat: { id: 88001122 },
-            text: `/book sepahram-data ${tgBookDate} 10:00 09123456788`,
-          },
-        },
-      })
-      const telegramBookingId: string = (await botBookRes.json()).reply.bookingId
-      expect(telegramBookingId).toBeTruthy()
-
-      await signInViaApi(page, '09127778899')
-      const codeRes = await page.request.post('/api/v1/bots/telegram/link')
-      expect(codeRes.ok()).toBe(true)
-      const { linkCode } = (await codeRes.json()) as { linkCode: string }
-      const ownerChatId = 77009911 + Math.floor(Math.random() * 1000)
-
-      const linkRes = await page.request.post('/api/v1/bots/telegram/webhook', {
-        headers: tgHeaders,
-        data: {
-          update_id: 2005,
-          message: {
-            message_id: 5,
-            chat: { id: ownerChatId },
-            text: `/link ${linkCode}`,
-          },
-        },
-      })
-      expect((await linkRes.json()).reply.text).toContain('با موفقیت به تلگرام متصل شد')
-
-      const approveRes = await page.request.post('/api/v1/bots/telegram/webhook', {
-        headers: tgHeaders,
-        data: {
-          update_id: 2006,
-          callback_query: {
-            id: 'cb-owner-approve',
-            from: { id: ownerChatId },
-            message: { chat: { id: ownerChatId } },
-            data: `approve:${telegramBookingId}`,
-          },
-        },
-      })
-      expect((await approveRes.json()).reply.text).toContain('تایید و قطعی شد')
-      await page.request.delete('/api/v1/bots/telegram/link')
+      expect(deniedRes.status()).toBe(403)
     }
 
     // Telegram Mini App (/tg) interactive booking flow always works
@@ -202,75 +108,187 @@ test.describe('Phase P4 — OTP-Free Test Login, Telegram/Instagram Bots & Slot 
     await expect(page.locator('[data-testid="tg-booking-confirmed"]')).toBeVisible()
   })
 
-  test('P4-2: Instagram DM Bot fails closed without verify token in production, deduplicates mid retries, and rejects bad token', async ({
+  test('P4-1b: Telegram full webhook flow (unique update_ids, one-time link code, approve & audit)', async ({
     page,
   }) => {
-    const igDate = pickUniqueOpenYmd(11)
-    const igToken = process.env.INSTAGRAM_VERIFY_TOKEN?.trim() || ''
+    const tgSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim() || ''
+    test.skip(!tgSecret, 'TELEGRAM_WEBHOOK_SECRET is not configured in this environment')
 
+    const baseUpdateId = (Date.now() % 500_000_000) * 10
+    const tgBookDate = pickUniqueOpenYmd(1)
+    const tgHeaders = { 'x-telegram-bot-api-secret-token': tgSecret }
+
+    const startRes = await page.request.post('/api/v1/bots/telegram/webhook', {
+      headers: tgHeaders,
+      data: {
+        update_id: baseUpdateId + 1,
+        message: {
+          message_id: 1,
+          chat: { id: 88001122 },
+          from: { id: 88001122, first_name: 'تست' },
+          text: '/start barbershop-farsi',
+        },
+      },
+    })
+    expect(startRes.ok()).toBe(true)
+    const startJson = await startRes.json()
+    expect(startJson.reply.handled).toBe(true)
+    expect(startJson.reply.text).toContain('استودیو پیرایش و زیبایی فرشته')
+
+    // Invalid rollover date (2027-02-31) rejected
+    const badDateRes = await page.request.post('/api/v1/bots/telegram/webhook', {
+      headers: tgHeaders,
+      data: {
+        update_id: baseUpdateId + 2,
+        message: {
+          message_id: 2,
+          chat: { id: 88001122 },
+          text: '/book barbershop-farsi 2027-02-31 10:00 09123456788',
+        },
+      },
+    })
+    expect((await badDateRes.json()).reply.bookingId).toBeFalsy()
+
+    // Raw /link <phone> takeover rejected
+    const takeover = await page.request.post('/api/v1/bots/telegram/webhook', {
+      headers: tgHeaders,
+      data: {
+        update_id: baseUpdateId + 3,
+        message: {
+          message_id: 3,
+          chat: { id: 666555444 },
+          text: '/link 09127778899',
+        },
+      },
+    })
+    expect((await takeover.json()).reply.text).not.toContain('با موفقیت')
+
+    // Valid /book + one-time code link + approve + audit event
+    const botBookRes = await page.request.post('/api/v1/bots/telegram/webhook', {
+      headers: tgHeaders,
+      data: {
+        update_id: baseUpdateId + 4,
+        message: {
+          message_id: 4,
+          chat: { id: 88001122 },
+          text: `/book sepahram-data ${tgBookDate} 10:00 09123456788`,
+        },
+      },
+    })
+    const telegramBookingId: string = (await botBookRes.json()).reply.bookingId
+    expect(telegramBookingId).toBeTruthy()
+
+    await signInViaApi(page, '09127778899')
+    const codeRes = await page.request.post('/api/v1/bots/telegram/link')
+    expect(codeRes.ok()).toBe(true)
+    const { linkCode } = (await codeRes.json()) as { linkCode: string }
+    const ownerChatId = 77009911 + Math.floor(Math.random() * 1000)
+
+    const linkRes = await page.request.post('/api/v1/bots/telegram/webhook', {
+      headers: tgHeaders,
+      data: {
+        update_id: baseUpdateId + 5,
+        message: {
+          message_id: 5,
+          chat: { id: ownerChatId },
+          text: `/link ${linkCode}`,
+        },
+      },
+    })
+    expect((await linkRes.json()).reply.text).toContain('با موفقیت به تلگرام متصل شد')
+
+    const approveRes = await page.request.post('/api/v1/bots/telegram/webhook', {
+      headers: tgHeaders,
+      data: {
+        update_id: baseUpdateId + 6,
+        callback_query: {
+          id: `cb-owner-approve-${baseUpdateId}`,
+          from: { id: ownerChatId },
+          message: { chat: { id: ownerChatId } },
+          data: `approve:${telegramBookingId}`,
+        },
+      },
+    })
+    expect((await approveRes.json()).reply.text).toContain('تایید و قطعی شد')
+
+    const bizList = await (await page.request.get('/api/v1/businesses')).json()
+    const sepahram = bizList.businesses.find((b: { slug: string }) => b.slug === 'sepahram-data')
+    expect(sepahram).toBeTruthy()
+    const auditJson = await (
+      await page.request.get(`/api/v1/audit-logs?businessId=${sepahram.id}`)
+    ).json()
+    expect(
+      auditJson.logs.some(
+        (l: { action: string; entityId: string | null }) =>
+          l.action === 'BOOKING_APPROVED_TELEGRAM' && l.entityId === telegramBookingId,
+      ),
+    ).toBe(true)
+
+    await page.request.delete('/api/v1/bots/telegram/link')
+  })
+
+  test('P4-2a: Instagram DM Bot rejects invalid verify token and fails closed when unconfigured', async ({
+    page,
+  }) => {
     const badVerifyRes = await page.request.get(
       '/api/v1/bots/instagram/webhook?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=X',
     )
     expect(badVerifyRes.status()).toBe(403)
 
+    if (!process.env.INSTAGRAM_VERIFY_TOKEN?.trim()) {
+      const unconfiguredRes = await page.request.get(
+        '/api/v1/bots/instagram/webhook?hub.mode=subscribe&hub.verify_token=tt-instagram-verify-dev&hub.challenge=CHALLENGE_OK_99',
+      )
+      expect(unconfiguredRes.status()).toBe(403)
+    }
+  })
+
+  test('P4-2b: Instagram DM Bot verifies challenge and deduplicates mid retries when configured', async ({
+    page,
+  }) => {
+    const igToken = process.env.INSTAGRAM_VERIFY_TOKEN?.trim() || ''
+    const igAppSecret = process.env.INSTAGRAM_APP_SECRET?.trim() || ''
+    test.skip(
+      !igToken || !igAppSecret,
+      'INSTAGRAM_VERIFY_TOKEN / INSTAGRAM_APP_SECRET not configured in this environment',
+    )
+
+    const igDate = pickUniqueOpenYmd(11)
     const verifyRes = await page.request.get(
       `/api/v1/bots/instagram/webhook?hub.mode=subscribe&hub.verify_token=${encodeURIComponent(
-        igToken || 'tt-instagram-verify-dev',
+        igToken,
       )}&hub.challenge=CHALLENGE_OK_99`,
     )
-    if (verifyRes.status() === 403 && !igToken) {
-      expect(verifyRes.status()).toBe(403)
-      return
-    }
     expect(verifyRes.status()).toBe(200)
     expect(await verifyRes.text()).toBe('CHALLENGE_OK_99')
 
     const uniqueMid = `ig-mid-${Date.now()}`
-    const dmRes = await page.request.post('/api/v1/bots/instagram/webhook', {
-      data: {
-        object: 'instagram',
-        entry: [
-          {
-            id: 'ig-page-1',
-            messaging: [
-              {
-                sender: { id: 'ig-user-102' },
-                message: {
-                  mid: uniqueMid,
-                  text: `رزرو barbershop-farsi ${igDate} 10:00 09124445566`,
-                },
+    const payload = {
+      object: 'instagram',
+      entry: [
+        {
+          id: 'ig-page-1',
+          messaging: [
+            {
+              sender: { id: 'ig-user-102' },
+              message: {
+                mid: uniqueMid,
+                text: `رزرو barbershop-farsi ${igDate} 10:00 09124445566`,
               },
-            ],
-          },
-        ],
-      },
-    })
-    if (dmRes.status() === 403) {
-      expect(dmRes.status()).toBe(403)
-      return
+            },
+          ],
+        },
+      ],
     }
+    const dmRes = await page.request.post('/api/v1/bots/instagram/webhook', {
+      data: payload,
+    })
     expect(dmRes.ok()).toBe(true)
     expect((await dmRes.json()).replies).toHaveLength(1)
 
     // Duplicate mid retry must be ignored (0 replies)
     const dmRetryRes = await page.request.post('/api/v1/bots/instagram/webhook', {
-      data: {
-        object: 'instagram',
-        entry: [
-          {
-            id: 'ig-page-1',
-            messaging: [
-              {
-                sender: { id: 'ig-user-102' },
-                message: {
-                  mid: uniqueMid,
-                  text: `رزرو barbershop-farsi ${igDate} 10:00 09124445566`,
-                },
-              },
-            ],
-          },
-        ],
-      },
+      data: payload,
     })
     expect(dmRetryRes.ok()).toBe(true)
     expect((await dmRetryRes.json()).replies).toHaveLength(0)

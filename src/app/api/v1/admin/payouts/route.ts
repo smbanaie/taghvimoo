@@ -59,7 +59,7 @@ export async function PATCH(req: NextRequest) {
       actorPhone: session.phoneNumber,
       actorRole: 'SUPER_ADMIN',
       action: parsed.data.decision === 'PAID' ? 'PAYOUT_APPROVED' : 'PAYOUT_REJECTED',
-      entityType: 'FINANCE',
+      entityType: 'PAYOUT',
       entityId: result.payout.id,
       summaryFa:
         parsed.data.decision === 'PAID'

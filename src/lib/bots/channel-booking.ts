@@ -22,8 +22,10 @@ import {
 } from '@/lib/ledger/fee'
 import {
   getBusinessBySlug,
+  listIntakeFieldsForService,
   listStaffForBusiness,
 } from '@/lib/tenants/repository'
+import { verifyAccessPasscode } from '@/lib/tenants/passcode'
 import { listServicesForHost } from '@/lib/event-types/repository'
 import {
   resolveValidTimeZone,
@@ -112,6 +114,7 @@ export async function createBotChannelBooking(params: {
   attendeeName?: string
   customerId?: string | null
   serviceId?: string
+  accessCode?: string | null
   sourceChannel: BotSourceChannel
 }): Promise<
   | {
@@ -127,6 +130,16 @@ export async function createBotChannelBooking(params: {
   if (!business || business.status !== 'ACTIVE') {
     return { ok: false, status: 404, error: 'کسب‌وکار مورد نظر یافت نشد یا غیرفعال است.' }
   }
+  if (
+    business.accessPasscodeHash &&
+    !verifyAccessPasscode(params.accessCode, business.accessPasscodeHash)
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'این کسب‌وکار خصوصی است و برای رزرو به رمز دسترسی معتبر نیاز دارد.',
+    }
+  }
 
   const services = await listServicesForHost(business.ownerId, business.id)
   const activeServices = services.filter((s) => s.isActive)
@@ -136,6 +149,15 @@ export async function createBotChannelBooking(params: {
 
   if (!selectedService) {
     return { ok: false, status: 404, error: 'خدمت فعالی برای این کسب‌وکار تعریف نشده است.' }
+  }
+
+  const intakeFields = await listIntakeFieldsForService(selectedService.id)
+  if (intakeFields.some((f) => f.isRequired)) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'این خدمت دارای فرم پرسشنامهٔ الزامی است؛ لطفاً رزرو را از طریق صفحهٔ وب کسب‌وکار تکمیل کنید.',
+    }
   }
 
   const dbReady = await isDatabaseReady()
@@ -291,6 +313,8 @@ export async function createBotChannelBooking(params: {
             endTime: end,
             status: initialStatus,
             sourceChannel: params.sourceChannel,
+            bookingOrigin: 'ONLINE',
+            meetingUrl: selectedService.meetingUrl ?? null,
             paymentMethod: finalPaymentMethod,
             paymentStatus: finalPaymentStatus,
             grossAmountToman: breakdown.grossAmountToman,
@@ -402,6 +426,8 @@ export async function createBotChannelBooking(params: {
         finalPaymentMethod === 'FREE' ? 0 : breakdown.platformFeeDiscountToman,
       platformFeeToman: finalPaymentMethod === 'FREE' ? 0 : breakdown.platformFeeToman,
       sourceChannel: params.sourceChannel,
+      bookingOrigin: 'ONLINE',
+      meetingUrl: selectedService.meetingUrl ?? null,
       intakeAnswers: [],
       jalaliDateFa: jalaliDate,
       createdAt: new Date(),

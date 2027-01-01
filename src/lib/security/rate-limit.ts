@@ -134,17 +134,21 @@ export function sanitizeIp(raw: string | null | undefined): string | null {
 export function getClientIp(req: Request): string {
   const realIp = sanitizeIp(req.headers.get('x-real-ip'))
   const forwarded = req.headers.get('x-forwarded-for')
+  const trustedHops = Math.max(
+    0,
+    Number.parseInt(process.env.TRUSTED_PROXY_HOPS || '0', 10) || 0,
+  )
   if (forwarded) {
     const hops = forwarded
       .split(',')
       .map((h) => sanitizeIp(h))
       .filter((h): h is string => Boolean(h))
     if (hops.length > 0) {
-      const trustedHops = Math.max(0, Number.parseInt(process.env.TRUSTED_PROXY_HOPS || '0', 10) || 0)
-      if (trustedHops > 0 && hops.length >= trustedHops) {
-        return hops[hops.length - trustedHops]
+      if (trustedHops > 0) {
+        return hops.length >= trustedHops ? hops[hops.length - trustedHops] : hops[0]
       }
-      return hops[0]
+      if (realIp) return realIp
+      return hops[hops.length - 1]
     }
   }
   return realIp ?? 'unknown'

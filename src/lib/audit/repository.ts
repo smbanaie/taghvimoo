@@ -17,6 +17,7 @@ import {
   canViewAuditEventForMember,
   isBranchScopedMember,
 } from '@/lib/auth/capabilities'
+import { getClientIp } from '@/lib/security/rate-limit'
 import type { AuditActionType, AuditEntityType, BusinessAuditLogRecord } from './types'
 
 const globalForAudit = globalThis as unknown as {
@@ -32,13 +33,13 @@ function getAuditMemList(): BusinessAuditLogRecord[] {
 
 export function extractRequestIp(req?: Request | { headers: Headers } | null): string | null {
   if (!req) return null
-  const xff = req.headers.get('x-forwarded-for')
-  if (xff) {
-    const first = xff.split(',')[0]?.trim()
-    if (first) return first.slice(0, 64)
+  if (req instanceof Request) {
+    const ip = getClientIp(req)
+    return ip && ip !== 'unknown' ? ip.slice(0, 64) : null
   }
-  const realIp = req.headers.get('x-real-ip')?.trim()
-  return realIp ? realIp.slice(0, 64) : null
+  const fakeReq = new Request('http://localhost/', { headers: req.headers })
+  const ip = getClientIp(fakeReq)
+  return ip && ip !== 'unknown' ? ip.slice(0, 64) : null
 }
 
 const SENSITIVE_META_KEY_RE = /secret|token|password|otp|answer/i
@@ -64,6 +65,12 @@ function sanitizeValue(v: unknown, depth: number): unknown {
     return nested
   }
   return undefined
+}
+
+export function sanitizeAuditMetadata(
+  meta?: Record<string, unknown> | null,
+): Record<string, unknown> | null {
+  return sanitizeMetadata(meta)
 }
 
 function sanitizeMetadata(meta?: Record<string, unknown> | null): Record<string, unknown> | null {

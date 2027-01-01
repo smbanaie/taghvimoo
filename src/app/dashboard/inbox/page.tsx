@@ -7,12 +7,8 @@ import { History, Inbox, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ChatThreadPanel } from '@/components/chat/thread-panel'
 import { toPersianDigits } from '@/lib/jalali/adapter'
+import { useWorkspace } from '@/components/dashboard/workspace-context'
 import { fa } from '@/lib/translations/fa'
-
-interface BusinessItem {
-  id: string
-  name: string
-}
 
 interface ThreadItem {
   id: string
@@ -36,12 +32,15 @@ function formatRelative(iso: string): string {
 }
 
 export default function InboxPage() {
-  const [businesses, setBusinesses] = useState<BusinessItem[]>([])
-  const [selectedBusinessId, setSelectedBusinessId] = useState('')
+  const { businesses, activeBusinessId, setActiveBusinessId, loadingWorkspaces } = useWorkspace()
+  const selectedBusinessId =
+    activeBusinessId && businesses.some((b) => b.id === activeBusinessId)
+      ? activeBusinessId
+      : businesses[0]?.id || ''
   const [threads, setThreads] = useState<ThreadItem[]>([])
   const [selectedThreadId, setSelectedThreadId] = useState('')
   const [search, setSearch] = useState('')
-  const [loading, setLoading] = useState(true)
+  const loading = loadingWorkspaces
   const [error, setError] = useState<string | null>(null)
 
   const loadThreads = useCallback(async (businessId: string, query: string) => {
@@ -66,19 +65,12 @@ export default function InboxPage() {
   }, [])
 
   useEffect(() => {
-    fetch('/api/v1/businesses', { credentials: 'include' })
-      .then((r) => r.json())
-      .then((data) => {
-        const list: BusinessItem[] = Array.isArray(data.businesses) ? data.businesses : []
-        setBusinesses(list)
-        if (list.length > 0) {
-          setSelectedBusinessId(list[0].id)
-          return loadThreads(list[0].id, '')
-        }
-        return undefined
-      })
-      .finally(() => setLoading(false))
-  }, [loadThreads])
+    setSelectedThreadId('')
+    setThreads([])
+    if (selectedBusinessId) {
+      void loadThreads(selectedBusinessId, '')
+    }
+  }, [selectedBusinessId, loadThreads])
 
   const totalUnread = threads.reduce((sum, t) => sum + t.unreadCount, 0)
 
@@ -114,9 +106,8 @@ export default function InboxPage() {
             <select
               value={selectedBusinessId}
               onChange={(e) => {
-                setSelectedBusinessId(e.target.value)
+                setActiveBusinessId(e.target.value)
                 setSelectedThreadId('')
-                loadThreads(e.target.value, search)
               }}
               className="field max-w-xs"
               data-testid="inbox-business-select"

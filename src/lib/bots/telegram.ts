@@ -19,7 +19,9 @@ import {
   searchPublicBusinesses,
 } from '@/lib/tenants/repository'
 import { listServicesForHost } from '@/lib/event-types/repository'
-import { dispatchDomainEvent } from '@/lib/events/dispatcher'
+import { sanitizeAuditMetadata } from '@/lib/audit/repository'
+import type { BusinessAuditLogRecord } from '@/lib/audit/types'
+import { dispatchDomainEvent, eventDispatcher } from '@/lib/events/dispatcher'
 import { rateLimitAsync } from '@/lib/security/rate-limit'
 import {
   consumeTelegramLinkCode,
@@ -198,13 +200,14 @@ export async function dispatchTelegramReplyIfConfigured(
 export async function handleTelegramUpdate(
   update: TelegramUpdate,
   appOrigin: string,
+  options?: { ipAddress?: string | null },
 ): Promise<TelegramActionReply> {
   const updateKey = typeof update.update_id === 'number' ? String(update.update_id) : null
   if (updateKey && (await isWebhookEventProcessed('telegram', updateKey))) {
     return { handled: true, method: 'noop', text: '' }
   }
 
-  const reply = await processTelegramUpdateInner(update, appOrigin)
+  const reply = await processTelegramUpdateInner(update, appOrigin, options?.ipAddress ?? null)
 
   // Mark processed ONLY after successful completion so failures allow Telegram retries
   if (updateKey) {
@@ -217,6 +220,7 @@ export async function handleTelegramUpdate(
 async function processTelegramUpdateInner(
   update: TelegramUpdate,
   appOrigin: string,
+  ipAddress: string | null,
 ): Promise<TelegramActionReply> {
 
   // 1. Inline callback approval / rejection (branch-scoped RBAC + atomic transition)
@@ -353,16 +357,24 @@ async function processTelegramUpdateInner(
         : `رد درخواست نوبت «${eventTitle}» برای ${attendeeName} از طریق ربات تلگرام`
 
     if (dbReady) {
-      const updated = await prisma.$transaction(async (tx) => {
+      const cleanMetadata = sanitizeAuditMetadata({
+        businessId: bookingBusinessId,
+        branchId: bookingBranchId,
+        bookingId,
+        sourceChannel: 'TELEGRAM',
+      })
+      const txResult = await prisma.$transaction(async (tx) => {
         const res = await tx.booking.updateMany({
           where: { id: bookingId, status: 'PENDING_APPROVAL' },
           data: { status: nextStatus },
         })
-        if (res.count === 0) return false
+        if (res.count === 0) return { updated: false, auditRow: null }
+        let auditRow: BusinessAuditLogRecord | null = null
         if (bookingBusinessId) {
-          await tx.businessAuditLog.create({
+          const created = await tx.businessAuditLog.create({
             data: {
               businessId: bookingBusinessId,
+              branchId: bookingBranchId ?? null,
               actorUserId: actor.id,
               actorName: actor.name,
               actorPhone: actor.phoneNumber,
@@ -371,17 +383,30 @@ async function processTelegramUpdateInner(
               entityType: 'BOOKING',
               entityId: bookingId,
               summaryFa,
-              metadataJson: {
-                businessId: bookingBusinessId,
-                bookingId,
-                sourceChannel: 'TELEGRAM',
-              },
+              metadataJson: cleanMetadata as object | undefined,
+              ipAddress,
             },
           })
+          auditRow = {
+            id: created.id,
+            businessId: created.businessId,
+            branchId: created.branchId,
+            actorUserId: created.actorUserId,
+            actorName: created.actorName,
+            actorPhone: created.actorPhone,
+            actorRole: created.actorRole,
+            action: created.action,
+            entityType: created.entityType,
+            entityId: created.entityId,
+            summaryFa: created.summaryFa,
+            metadata: cleanMetadata,
+            ipAddress: created.ipAddress,
+            createdAt: created.createdAt,
+          }
         }
-        return true
+        return { updated: true, auditRow }
       })
-      if (!updated) {
+      if (!txResult.updated) {
         return {
           handled: true,
           method: 'sendMessage',
@@ -389,6 +414,9 @@ async function processTelegramUpdateInner(
           bookingId,
           text: 'وضعیت این نوبت هم‌زمان تغییر کرده است.',
         }
+      }
+      if (txResult.auditRow) {
+        await eventDispatcher.broadcast(txResult.auditRow)
       }
     } else {
       updateBooking(
@@ -400,6 +428,7 @@ async function processTelegramUpdateInner(
       if (bookingBusinessId) {
         await dispatchDomainEvent({
           businessId: bookingBusinessId,
+          branchId: bookingBranchId ?? null,
           actorUserId: actor.id,
           actorName: actor.name,
           actorPhone: actor.phoneNumber,
@@ -408,7 +437,13 @@ async function processTelegramUpdateInner(
           entityType: 'BOOKING',
           entityId: bookingId,
           summaryFa,
-          metadata: { businessId: bookingBusinessId, bookingId, sourceChannel: 'TELEGRAM' },
+          metadata: {
+            businessId: bookingBusinessId,
+            branchId: bookingBranchId,
+            bookingId,
+            sourceChannel: 'TELEGRAM',
+          },
+          ipAddress,
         })
       }
     }

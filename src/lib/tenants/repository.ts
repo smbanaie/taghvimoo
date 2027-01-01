@@ -203,7 +203,7 @@ export async function listBusinessesForUser(
         capabilities: getCapabilitiesForRole(myRole),
       })
     }
-    return result.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+    return result.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
   }
 
   const rows = await prisma.business.findMany({
@@ -214,7 +214,7 @@ export async function listBusinessesForUser(
         select: { id: true, role: true, branchId: true, branch: { select: { name: true } } },
       },
     },
-    orderBy: { createdAt: 'desc' },
+    orderBy: { createdAt: 'asc' },
   })
 
   return rows
@@ -287,6 +287,7 @@ export async function getBusinessBySlug(slug: string): Promise<BusinessRecord | 
     platformFeeRateBps: row.platformFeeRateBps,
     platformFeeExpiresAt: row.platformFeeExpiresAt,
     platformFeeNote: row.platformFeeNote,
+    accessPasscodeHash: row.accessPasscodeHash,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
@@ -318,6 +319,7 @@ export async function getBusinessById(id: string): Promise<BusinessRecord | null
     platformFeeRateBps: row.platformFeeRateBps,
     platformFeeExpiresAt: row.platformFeeExpiresAt,
     platformFeeNote: row.platformFeeNote,
+    accessPasscodeHash: row.accessPasscodeHash,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
@@ -589,6 +591,7 @@ export async function updateBusinessForAdmin(
     requiresApprovalDefault: boolean
     allowCashPayment: boolean
     allowOnlinePayment: boolean
+    accessPasscodeHash: string | null
   }>,
   bypassRbac = false,
 ): Promise<{ business?: BusinessRecord; error?: string; status?: number }> {
@@ -646,6 +649,9 @@ export async function updateBusinessForAdmin(
         : {}),
       ...(patch.allowOnlinePayment !== undefined
         ? { allowOnlinePayment: patch.allowOnlinePayment }
+        : {}),
+      ...(patch.accessPasscodeHash !== undefined
+        ? { accessPasscodeHash: patch.accessPasscodeHash }
         : {}),
     },
   })

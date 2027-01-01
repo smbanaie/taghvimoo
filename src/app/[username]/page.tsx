@@ -39,6 +39,7 @@ interface PublicService {
   requiresApproval?: boolean
   allowCash?: boolean
   allowOnline?: boolean
+  depositPercent?: number
   branchId?: string | null
   staffMemberIds?: string[]
   intakeFields?: IntakeFieldRecord[]
@@ -112,7 +113,10 @@ export default function PublicBookingPage({
     bio: '',
     headerImageUrl: null as string | null,
     gradientClass: 'from-slate-900 via-blue-950 to-indigo-950',
+    requiresPasscode: false,
   })
+  const [accessCode, setAccessCode] = useState('')
+  const [passcodeError, setPasscodeError] = useState<string | null>(null)
   const [branches, setBranches] = useState<PublicBranch[]>([])
   const [staffList, setStaffList] = useState<PublicStaff[]>([])
   const [eventTypes, setEventTypes] = useState<PublicService[]>([])
@@ -204,6 +208,7 @@ export default function PublicBookingPage({
             headerImageUrl: data.host.headerImageUrl ?? null,
             gradientClass:
               data.host.gradientClass || 'from-slate-900 via-blue-950 to-indigo-950',
+            requiresPasscode: Boolean(data.host.requiresPasscode),
           })
         }
         const loadedBranches: PublicBranch[] = Array.isArray(data.branches)
@@ -280,11 +285,18 @@ export default function PublicBookingPage({
     })
     if (selectedBranchId) sp.set('branchId', selectedBranchId)
     if (selectedStaffId) sp.set('staffMemberId', selectedStaffId)
+    if (accessCode.trim()) sp.set('code', accessCode.trim())
 
     fetch(`/api/v1/public/slots?${sp.toString()}`)
-      .then((res) => res.json())
-      .then((data) => {
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}))
         if (!active) return
+        if (res.status === 403 && data.requiresPasscode) {
+          setPasscodeError(data.error || 'برای مشاهدهٔ زمان‌ها، رمز دسترسی را وارد کنید.')
+          setSlots([])
+          return
+        }
+        setPasscodeError(null)
         setSlots(Array.isArray(data.slots) ? data.slots : [])
       })
       .catch(() => {
@@ -297,7 +309,7 @@ export default function PublicBookingPage({
     return () => {
       active = false
     }
-  }, [selectedEvent, selectedDate, host.id, selectedBranchId, selectedStaffId])
+  }, [selectedEvent, selectedDate, host.id, selectedBranchId, selectedStaffId, accessCode])
 
   const handleSelectEvent = (id: string) => {
     const picked = eventTypes.find((e) => e.id === id)
@@ -414,6 +426,7 @@ export default function PublicBookingPage({
           endTime: selectedSlot.endTime,
           intakeAnswers,
           paymentMethod: finalMethod,
+          ...(accessCode.trim() ? { accessCode: accessCode.trim() } : {}),
           ...(appliedCoupon?.code ? { couponCode: appliedCoupon.code } : {}),
           ...(finalMethod === 'MEMBERSHIP' && selectedMembershipId
             ? { customerMembershipId: selectedMembershipId }
@@ -1182,6 +1195,27 @@ export default function PublicBookingPage({
 
                     {selectedDate && (
                       <div className="mt-5" data-testid="time-slots-section">
+                        {host.requiresPasscode && (
+                          <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-2">
+                            <label className="block text-xs font-semibold text-amber-900">
+                              این صفحهٔ رزرو خصوصی است — رمز دسترسی را وارد کنید:
+                            </label>
+                            <input
+                              type="password"
+                              dir="ltr"
+                              value={accessCode}
+                              onChange={(e) => setAccessCode(e.target.value)}
+                              placeholder="رمز دسترسی"
+                              className="field bg-white text-xs max-w-xs"
+                              data-testid="public-passcode-input"
+                            />
+                            {passcodeError && (
+                              <p className="text-xs text-red-700" data-testid="passcode-error">
+                                {passcodeError}
+                              </p>
+                            )}
+                          </div>
+                        )}
                         <p className="mb-2.5 text-sm font-semibold text-slate-800">
                           ساعت‌های آزاد (به وقت تهران)
                         </p>
@@ -1272,6 +1306,18 @@ export default function PublicBookingPage({
                         می‌گیرد.
                       </p>
                     )}
+                    {(event?.priceToman ?? 0) > 0 &&
+                      (event?.depositPercent ?? 0) > 0 &&
+                      (event?.depositPercent ?? 0) < 100 &&
+                      paymentMethod === 'ONLINE' && (
+                        <p className="mt-3 rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
+                          برای پرداخت آنلاین، بیعانه{' '}
+                          <span className="font-bold tabular-nums">
+                            {toPersianDigits(String(event!.depositPercent))}٪
+                          </span>{' '}
+                          دریافت می‌شود و مابقی در محل تسویه خواهد شد.
+                        </p>
+                      )}
 
                     <form onSubmit={handleConfirm} className="mt-5 space-y-4">
                       <div>

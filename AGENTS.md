@@ -6,12 +6,15 @@ This file defines mandatory architectural, security, localization, and testing r
 
 ## 1. Repository Mental Model & Current Caveats
 
-- **Current Phase:** Transitioning from an early single-host Next.js MVP to a multi-tenant scheduling, membership, and marketplace platform (Web + React Native + Telegram/Instagram bots).
-- **Known Broken/Mocked Modules in Baseline (Do Not Rely On):**
-  - `src/app/dashboard/layout.tsx` uses client-side `document.cookie` parsing, which breaks when `tt_session` is `HttpOnly` in production. Migrate to server-side `getSession()` / `/api/v1/auth/me`.
-  - `src/app/dashboard/event-types/page.tsx` and `src/app/dashboard/profile/page.tsx` currently use fake client state (`useState` / `setTimeout`). Replace with real API routes backed by Prisma.
-  - `src/app/[username]/page.tsx` hardcodes `HOST` and `EVENT_TYPES` and ignores real availability. Replace with dynamic slug lookup and slot calculation.
-  - `src/components/ui/jalali-date-picker.tsx` uses native `<input type="date">`. Replace with a genuine Jalali calendar grid component.
+- **Current Phase:** Multi-tenant scheduling, membership, and marketplace platform (Web + Telegram/Instagram bots + API v1 for mobile clients).
+- **Verified Resolved From Early MVP:**
+  - `src/app/dashboard/layout.tsx` now authenticates via `/api/v1/auth/me` (no `document.cookie` session parsing).
+  - `src/app/dashboard/event-types/page.tsx` and `src/app/dashboard/profile/page.tsx` are backed by real `/api/v1/*` routes (Prisma with in-memory fallback when `DATABASE_URL` is unset).
+  - `src/app/[username]/page.tsx` resolves real business slugs and live calculated slots via `/api/v1/public/*`.
+  - `src/components/ui/jalali-date-picker.tsx` renders a genuine Jalali calendar grid with `jalaali-js`.
+- **Current Environment Caveats:**
+  - Local/preview runtimes without `DATABASE_URL` use in-memory fallback repositories (`globalThis` Maps); production deployments require PostgreSQL 18 (`prisma migrate deploy`) and `TRUSTED_PROXY_HOPS` configured accurately for reverse proxies.
+  - Before deploying migration `20261231000000_operator_role_and_invitations` to any pre-existing PostgreSQL database, verify `_prisma_migrations` checksums because the enum `ALTER TYPE` was split from table creation in `20261231000001`.
 
 ---
 

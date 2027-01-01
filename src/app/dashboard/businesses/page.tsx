@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Image from 'next/image'
 import { Building2, Check, Copy, ExternalLink, Globe, Lock, Trash2, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { useWorkspace } from '@/components/dashboard/workspace-context'
 import {
   BUSINESS_CATEGORIES,
   PRESET_HEADER_THEMES,
@@ -13,9 +14,10 @@ import {
 } from '@/lib/tenants/presets'
 import type { BusinessRecord } from '@/lib/tenants/types'
 
-type BusinessWithRole = BusinessRecord & { myRole: string }
+type BusinessWithRole = BusinessRecord & { myRole: string; hasAccessPasscode?: boolean }
 
 export default function BusinessesPage() {
+  const { activeBusinessId, setActiveBusinessId, refreshWorkspaces } = useWorkspace()
   const [businesses, setBusinesses] = useState<BusinessWithRole[]>([])
   const [selectedId, setSelectedId] = useState<string>('')
   const [loading, setLoading] = useState(true)
@@ -35,6 +37,7 @@ export default function BusinessesPage() {
     headerImageUrl: null as string | null,
     presetThemeId: 'salon-warm',
     requiresApprovalDefault: false,
+    accessPasscode: '',
   })
 
   const selectBiz = useCallback((biz: BusinessWithRole) => {
@@ -49,6 +52,7 @@ export default function BusinessesPage() {
       headerImageUrl: biz.headerImageUrl,
       presetThemeId: biz.presetThemeId,
       requiresApprovalDefault: biz.requiresApprovalDefault,
+      accessPasscode: '',
     })
   }, [])
 
@@ -61,18 +65,30 @@ export default function BusinessesPage() {
       const list: BusinessWithRole[] = Array.isArray(data.businesses) ? data.businesses : []
       setBusinesses(list)
       if (list.length > 0) {
-        selectBiz(list[0])
+        const preferred =
+          (activeBusinessId && list.find((b) => b.id === activeBusinessId)) || list[0]
+        selectBiz(preferred)
       }
     } catch (err) {
       setError((err as Error).message)
     } finally {
       setLoading(false)
     }
-  }, [selectBiz])
+  }, [activeBusinessId, selectBiz])
 
   useEffect(() => {
     loadBusinesses()
   }, [loadBusinesses])
+
+  useEffect(() => {
+    if (!activeBusinessId || businesses.length === 0 || activeBusinessId === selectedId) return
+    const target = businesses.find((b) => b.id === activeBusinessId)
+    if (target) {
+      selectBiz(target)
+      setMessage(null)
+      setError(null)
+    }
+  }, [activeBusinessId, businesses, selectedId, selectBiz])
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -153,14 +169,25 @@ export default function BusinessesPage() {
     setMessage(null)
 
     try {
+      const payload: Record<string, unknown> = {
+        name: form.name,
+        slug: normalizeSlug(form.slug),
+        categoryId: form.categoryId,
+        description: form.description,
+        isPublic: form.isPublic,
+        headerType: form.headerType,
+        headerImageUrl: form.headerImageUrl,
+        presetThemeId: form.presetThemeId,
+        requiresApprovalDefault: form.requiresApprovalDefault,
+      }
+      if (form.accessPasscode.trim()) {
+        payload.accessPasscode = form.accessPasscode.trim()
+      }
       const res = await fetch(`/api/v1/businesses/${selectedId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({
-          ...form,
-          slug: normalizeSlug(form.slug),
-        }),
+        body: JSON.stringify(payload),
       })
       const data = await res.json()
       if (!res.ok) {
@@ -171,7 +198,41 @@ export default function BusinessesPage() {
       setBusinesses((prev) =>
         prev.map((b) => (b.id === selectedId ? { ...b, ...data.business } : b)),
       )
+      setForm((prev) => ({ ...prev, accessPasscode: '' }))
+      void refreshWorkspaces()
       setMessage('تنظیمات کسب‌وکار با موفقیت ذخیره شد.')
+    } catch {
+      setError('خطا در ارتباط با سرور.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleClearPasscode = async () => {
+    if (!selectedId) return
+    setSaving(true)
+    setError(null)
+    setMessage(null)
+    try {
+      const res = await fetch(`/api/v1/businesses/${selectedId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ accessPasscode: null }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setError(data.error || 'خطا در حذف رمز دسترسی.')
+        return
+      }
+      setBusinesses((prev) =>
+        prev.map((b) =>
+          b.id === selectedId ? { ...b, ...data.business, hasAccessPasscode: false } : b,
+        ),
+      )
+      setForm((prev) => ({ ...prev, accessPasscode: '' }))
+      void refreshWorkspaces()
+      setMessage('رمز دسترسی صفحهٔ خصوصی حذف شد.')
     } catch {
       setError('خطا در ارتباط با سرور.')
     } finally {
@@ -191,6 +252,7 @@ export default function BusinessesPage() {
 
   if (loading) return null
 
+  const selectedBiz = businesses.find((b) => b.id === selectedId) ?? null
   const activeVisual = resolveHeaderVisual(form)
 
   return (
@@ -250,6 +312,7 @@ export default function BusinessesPage() {
                   type="button"
                   onClick={() => {
                     selectBiz(biz)
+                    setActiveBusinessId(biz.id)
                     setMessage(null)
                     setError(null)
                   }}
@@ -382,6 +445,34 @@ export default function BusinessesPage() {
                   />
                   نمایش عمومی در جستجوی صفحهٔ اصلی
                 </label>
+                {!form.isPublic && (
+                  <div className="space-y-2">
+                    <input
+                      type="password"
+                      dir="ltr"
+                      value={form.accessPasscode}
+                      onChange={(e) => setForm({ ...form, accessPasscode: e.target.value })}
+                      placeholder="رمز دسترسی صفحهٔ خصوصی (اختیاری — برای تغییر وارد کنید)"
+                      className="field text-xs"
+                      data-testid="private-passcode-input"
+                    />
+                    {selectedBiz?.hasAccessPasscode && (
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900">
+                        <span>رمز دسترسی برای این صفحه فعال است.</span>
+                        <button
+                          type="button"
+                          onClick={handleClearPasscode}
+                          disabled={saving}
+                          className="inline-flex items-center gap-1 font-semibold text-red-700 hover:underline disabled:opacity-50"
+                          data-testid="clear-passcode-btn"
+                        >
+                          <Trash2 className="h-3 w-3" aria-hidden />
+                          حذف رمز دسترسی
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 

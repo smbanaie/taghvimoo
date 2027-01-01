@@ -33,6 +33,8 @@ export interface ResolvedEventType {
   requiresApproval: boolean
   allowCash: boolean
   allowOnline: boolean
+  meetingUrl?: string | null
+  depositPercent?: number
 }
 
 const DEMO_HOST_PHONE = '+98 9000000000'
@@ -95,6 +97,8 @@ function mapPrismaService(r: {
   allowOnline: boolean
   isActive: boolean
   bookingMinLead: number
+  meetingUrl: string | null
+  depositPercent: number
   createdAt: Date
 }): ServiceRecord {
   return {
@@ -116,6 +120,8 @@ function mapPrismaService(r: {
     allowOnline: r.allowOnline,
     isActive: r.isActive,
     bookingMinLead: r.bookingMinLead,
+    meetingUrl: r.meetingUrl,
+    depositPercent: r.depositPercent,
     createdAt: r.createdAt,
   }
 }
@@ -183,6 +189,8 @@ export async function createServiceForHost(
       allowOnline: input.allowOnline ?? true,
       isActive: input.isActive ?? true,
       bookingMinLead: input.bookingMinLead ?? 60,
+      meetingUrl: input.meetingUrl ?? null,
+      depositPercent: input.depositPercent ?? 0,
     },
   })
 
@@ -246,6 +254,8 @@ export async function updateServiceForHost(
       ...(patch.bookingMinLead !== undefined
         ? { bookingMinLead: patch.bookingMinLead }
         : {}),
+      ...(patch.meetingUrl !== undefined ? { meetingUrl: patch.meetingUrl } : {}),
+      ...(patch.depositPercent !== undefined ? { depositPercent: patch.depositPercent } : {}),
     },
   })
 
@@ -316,6 +326,8 @@ export async function resolveEventType(
       requiresApproval: found.requiresApproval,
       allowCash: found.allowCash,
       allowOnline: found.allowOnline,
+      meetingUrl: found.meetingUrl,
+      depositPercent: found.depositPercent,
     }
   }
 
@@ -338,6 +350,8 @@ export async function resolveEventType(
       requiresApproval: mem.requiresApproval,
       allowCash: mem.allowCash,
       allowOnline: mem.allowOnline,
+      meetingUrl: mem.meetingUrl ?? null,
+      depositPercent: mem.depositPercent ?? 0,
     }
   }
 

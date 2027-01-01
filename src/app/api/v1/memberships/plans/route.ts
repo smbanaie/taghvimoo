@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { getSessionFromRequest } from '@/lib/auth/session'
 import {
   createMembershipPlanForBusiness,
+  deleteMembershipPlanForBusiness,
   listMembershipPlansForBusiness,
   updateMembershipPlanForBusiness,
 } from '@/lib/finance/repository'
@@ -125,4 +126,38 @@ export async function PATCH(req: NextRequest) {
   }
 
   return NextResponse.json({ success: true, plan: result.plan })
+}
+
+export async function DELETE(req: NextRequest) {
+  const session = getSessionFromRequest(req)
+  if (!session) {
+    return NextResponse.json({ error: 'برای دسترسی باید وارد شوید.' }, { status: 401 })
+  }
+
+  const planId = req.nextUrl.searchParams.get('planId')?.trim()
+  if (!planId) {
+    return NextResponse.json({ error: 'شناسهٔ پلن الزامی است.' }, { status: 400 })
+  }
+
+  const result = await deleteMembershipPlanForBusiness(planId, session.id)
+  if (result.error) {
+    return NextResponse.json({ error: result.error }, { status: result.status || 400 })
+  }
+
+  if (result.businessId) {
+    await dispatchDomainEvent({
+      businessId: result.businessId,
+      actorUserId: session.id,
+      actorName: session.name ?? null,
+      actorPhone: session.phoneNumber,
+      action: 'MEMBERSHIP_PLAN_UPDATED',
+      entityType: 'MEMBERSHIP_PLAN',
+      entityId: planId,
+      summaryFa: `حذف پلن عضویت «${result.nameFa || planId}»`,
+      metadata: { deleted: true },
+      ipAddress: extractRequestIp(req),
+    })
+  }
+
+  return NextResponse.json({ success: true })
 }

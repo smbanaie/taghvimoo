@@ -123,15 +123,42 @@ export async function createAvailabilityForHost(
   return { ...row, hostId }
 }
 
+export async function getAvailabilityById(id: string): Promise<AvailabilityRecord | null> {
+  if (!(await isDatabaseReady())) {
+    const all = globalThis as unknown as { __ttAvailabilityStore?: Map<string, AvailabilityRecord> }
+    return all.__ttAvailabilityStore?.get(id) ?? null
+  }
+  const row = await prisma.availability.findUnique({
+    where: { id },
+    select: { ...SELECT, userId: true },
+  })
+  return row ? { ...row, hostId: row.userId } : null
+}
+
 export async function updateAvailabilityForHost(
   hostId: string,
   id: string,
   patch: Partial<Pick<AvailabilityRecord, 'startTime' | 'endTime' | 'isActive'>>,
+  authorizedBusinessIds: string[] = [],
 ): Promise<AvailabilityRecord | null> {
-  if (!(await isDatabaseReady())) return updateAvailability(hostId, id, patch)
+  if (!(await isDatabaseReady())) {
+    const existing = await getAvailabilityById(id)
+    const canBusinessEdit = Boolean(
+      existing?.businessId && authorizedBusinessIds.includes(existing.businessId),
+    )
+    return updateAvailability(hostId, id, patch, canBusinessEdit)
+  }
 
   const existing = await prisma.availability.findFirst({
-    where: { id, userId: hostId },
+    where: {
+      id,
+      OR: [
+        { userId: hostId },
+        ...(authorizedBusinessIds.length > 0
+          ? [{ businessId: { in: authorizedBusinessIds } }]
+          : []),
+      ],
+    },
     select: { id: true },
   })
   if (!existing) return null
@@ -139,20 +166,35 @@ export async function updateAvailabilityForHost(
   const row = await prisma.availability.update({
     where: { id },
     data: patch,
-    select: SELECT,
+    select: { ...SELECT, userId: true },
   })
 
-  return { ...row, hostId }
+  return { ...row, hostId: row.userId }
 }
 
 export async function deleteAvailabilityForHost(
   hostId: string,
   id: string,
+  authorizedBusinessIds: string[] = [],
 ): Promise<boolean> {
-  if (!(await isDatabaseReady())) return removeAvailability(hostId, id)
+  if (!(await isDatabaseReady())) {
+    const existing = await getAvailabilityById(id)
+    const canBusinessEdit = Boolean(
+      existing?.businessId && authorizedBusinessIds.includes(existing.businessId),
+    )
+    return removeAvailability(hostId, id, canBusinessEdit)
+  }
 
   const result = await prisma.availability.deleteMany({
-    where: { id, userId: hostId },
+    where: {
+      id,
+      OR: [
+        { userId: hostId },
+        ...(authorizedBusinessIds.length > 0
+          ? [{ businessId: { in: authorizedBusinessIds } }]
+          : []),
+      ],
+    },
   })
   return result.count > 0
 }

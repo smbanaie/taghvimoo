@@ -6,6 +6,9 @@ import { DEMO_HOST_ID } from '@/lib/event-types/catalog'
 import { resolveEventType } from '@/lib/event-types/repository'
 import { getAvailableSlotsForDate } from '@/lib/scheduling/slots'
 
+import { getBusinessById } from '@/lib/tenants/repository'
+import { verifyAccessPasscode } from '@/lib/tenants/passcode'
+
 export const dynamic = 'force-dynamic'
 
 export async function GET(req: NextRequest) {
@@ -15,6 +18,7 @@ export async function GET(req: NextRequest) {
   const hostIdParam = searchParams.get('hostId')?.trim()
   const staffMemberId = searchParams.get('staffMemberId')?.trim() || undefined
   const branchId = searchParams.get('branchId')?.trim() || undefined
+  const accessCode = searchParams.get('code')?.trim() || undefined
 
   if (!eventTypeId || !dateIso || !/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) {
     return NextResponse.json(
@@ -31,6 +35,16 @@ export async function GET(req: NextRequest) {
 
   if (!eventType || !eventType.isActive) {
     return NextResponse.json({ error: 'خدمت یافت نشد.' }, { status: 404 })
+  }
+
+  if (eventType.businessId) {
+    const biz = await getBusinessById(eventType.businessId)
+    if (biz?.accessPasscodeHash && !verifyAccessPasscode(accessCode, biz.accessPasscodeHash)) {
+      return NextResponse.json(
+        { error: 'برای مشاهدهٔ زمان‌های این صفحهٔ خصوصی، رمز دسترسی معتبر وارد کنید.', requiresPasscode: true },
+        { status: 403 },
+      )
+    }
   }
 
   const slots = await getAvailableSlotsForDate({

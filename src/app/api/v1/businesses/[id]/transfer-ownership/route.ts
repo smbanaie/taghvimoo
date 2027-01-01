@@ -8,7 +8,7 @@ import { transferBusinessOwnership } from '@/lib/tenants/repository'
 const transferSchema = z.object({
   targetMemberId: z.string().trim().min(1, 'انتخاب مدیر مقصد الزامی است.'),
   demotePreviousOwnerTo: z.enum(['ADMIN', 'OWNER']).optional().default('ADMIN'),
-  confirmText: z.string().trim().optional(),
+  confirmText: z.string().trim().min(1, 'برای انتقال مالکیت باید عبارت TRANSFER یا انتقال را وارد کنید.'),
 })
 
 export async function POST(
@@ -29,14 +29,12 @@ export async function POST(
     )
   }
 
-  if (parsed.data.confirmText !== undefined) {
-    const normalizedConfirm = parsed.data.confirmText.trim().toUpperCase()
-    if (normalizedConfirm !== 'TRANSFER' && normalizedConfirm !== 'انتقال') {
-      return NextResponse.json(
-        { error: 'عبارت تأیید انتقال مالکیت نامعتبر است.' },
-        { status: 400 },
-      )
-    }
+  const normalizedConfirm = parsed.data.confirmText.trim().toUpperCase()
+  if (normalizedConfirm !== 'TRANSFER' && normalizedConfirm !== 'انتقال') {
+    return NextResponse.json(
+      { error: 'عبارت تأیید انتقال مالکیت نامعتبر است. عبارت TRANSFER یا انتقال را وارد کنید.' },
+      { status: 400 },
+    )
   }
 
   const result = await transferBusinessOwnership({
