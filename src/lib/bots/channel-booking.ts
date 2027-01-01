@@ -20,6 +20,7 @@ import {
   calculatePricingBreakdown,
   type PlatformFeePolicyInput,
 } from '@/lib/ledger/fee'
+import { autoAddBusinessToDefaultListOnBooking } from '@/lib/customer/lists'
 import {
   getBusinessBySlug,
   listIntakeFieldsForService,
@@ -434,6 +435,15 @@ export async function createBotChannelBooking(params: {
     }
 
     addBooking(booking)
+
+    if (params.customerId) {
+      await autoAddBusinessToDefaultListOnBooking({
+        customerId: params.customerId,
+        businessId: business.id,
+        serviceTitle: titleFa,
+        bookedAt: booking.createdAt,
+      })
+    }
 
     const tLabel = timeLabelInZone(start, timeZone)
     if (initialStatus === 'confirmed') {

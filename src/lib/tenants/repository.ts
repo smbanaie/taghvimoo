@@ -385,7 +385,7 @@ export async function createBusinessWithDefaults(
       requiresApprovalDefault: input.requiresApprovalDefault ?? false,
       allowCashPayment: input.allowCashPayment ?? true,
       allowOnlinePayment: input.allowOnlinePayment ?? true,
-      platformFeeRateBps: 100,
+      platformFeeRateBps: 300,
       platformFeeExpiresAt: null,
       platformFeeNote: null,
       createdAt: now,

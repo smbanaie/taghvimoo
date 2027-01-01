@@ -1,19 +1,28 @@
 // src/lib/ledger/fee.ts
-// Single authoritative domain helper for integer-Toman 1% platform fee math (ADR-0004 & ADR-0013).
+// Single authoritative domain helper for integer-Toman tiered platform fee math (ADR-0004, ADR-0013, ADR-0017).
+// Normal reservations default to 3% (300 bps).
+// Professional features tier (5% / 500 bps) is defined and ready for future rollout.
 // Supports per-business fee overrides (e.g. 0% free for 1–5 years or reduced basis points)
 // while tracking basePlatformFeeToman, platformFeeDiscountToman, and actual deducted platformFeeToman.
 
-export const DEFAULT_PLATFORM_FEE_BPS = 100 // 100 basis points = 1.00%
+export type FeeTierValue = 'STANDARD_3PCT' | 'PRO_5PCT'
+
+export const DEFAULT_PLATFORM_FEE_BPS = 300 // 300 basis points = 3.00% (standard reservation)
+export const PRO_PLATFORM_FEE_BPS = 500 // 500 basis points = 5.00% (upcoming professional features)
 export const MAX_PLATFORM_FEE_BPS = 1000 // cap at 10.00% for safety
-export const PLATFORM_FEE_RATE = 0.01
+export const PLATFORM_FEE_RATE = 0.03
+export const PRO_PLATFORM_FEE_RATE = 0.05
 
 export interface PlatformFeePolicyInput {
+  feeTier?: FeeTierValue | null
   platformFeeRateBps?: number | null
   platformFeeExpiresAt?: Date | string | null
   asOf?: Date
 }
 
 export interface PlatformFeeBreakdown {
+  feeTier: FeeTierValue
+  baseFeeBps: number
   effectiveFeeBps: number
   basePlatformFeeToman: number
   platformFeeDiscountToman: number
@@ -24,6 +33,8 @@ export interface PricingBreakdown {
   grossAmountToman: number
   discountAmountToman: number
   netAmountToman: number
+  feeTier: FeeTierValue
+  baseFeeBps: number
   effectiveFeeBps: number
   basePlatformFeeToman: number
   platformFeeDiscountToman: number
@@ -38,13 +49,18 @@ function assertNonNegativeInteger(value: number, fieldName: string): number {
   return value
 }
 
+export function resolveTierBaseFeeBps(tier?: FeeTierValue | null): number {
+  return tier === 'PRO_5PCT' ? PRO_PLATFORM_FEE_BPS : DEFAULT_PLATFORM_FEE_BPS
+}
+
 /**
- * Resolves a business's currently active platform fee rate in basis points (100 bps = 1%).
- * Reverts automatically to DEFAULT_PLATFORM_FEE_BPS (100) if `platformFeeExpiresAt` has elapsed.
+ * Resolves a business's currently active platform fee rate in basis points (300 bps = 3%, 500 bps = 5%).
+ * Reverts automatically to the tier base rate (300 bps standard, 500 bps pro) if `platformFeeExpiresAt` has elapsed.
  */
 export function resolveEffectivePlatformFeeBps(policy?: PlatformFeePolicyInput | null): number {
+  const tierBaseBps = resolveTierBaseFeeBps(policy?.feeTier)
   if (!policy || policy.platformFeeRateBps === undefined || policy.platformFeeRateBps === null) {
-    return DEFAULT_PLATFORM_FEE_BPS
+    return tierBaseBps
   }
 
   if (policy.platformFeeExpiresAt) {
@@ -54,7 +70,7 @@ export function resolveEffectivePlatformFeeBps(policy?: PlatformFeePolicyInput |
         : new Date(policy.platformFeeExpiresAt)
     const nowMs = (policy.asOf ?? new Date()).getTime()
     if (!Number.isNaN(exp.getTime()) && nowMs > exp.getTime()) {
-      return DEFAULT_PLATFORM_FEE_BPS
+      return tierBaseBps
     }
   }
 
@@ -64,12 +80,13 @@ export function resolveEffectivePlatformFeeBps(policy?: PlatformFeePolicyInput |
 }
 
 export function isPlatformFeeDiscountActive(policy?: PlatformFeePolicyInput | null): boolean {
-  return resolveEffectivePlatformFeeBps(policy) < DEFAULT_PLATFORM_FEE_BPS
+  const tierBaseBps = resolveTierBaseFeeBps(policy?.feeTier)
+  return resolveEffectivePlatformFeeBps(policy) < tierBaseBps
 }
 
 /**
  * Computes:
- * - `basePlatformFeeToman`: standard 1% nominal fee on net Toman amount
+ * - `basePlatformFeeToman`: nominal tier fee (3% standard, or 5% for PRO_5PCT)
  * - `platformFeeToman`: actual fee charged to the business under its active policy
  * - `platformFeeDiscountToman`: discount waived (`max(0, basePlatformFeeToman - platformFeeToman)`)
  */
@@ -78,9 +95,13 @@ export function calculatePlatformFeeBreakdown(
   policy?: PlatformFeePolicyInput | null,
 ): PlatformFeeBreakdown {
   const cleanNet = assertNonNegativeInteger(netAmountToman, 'netAmountToman')
+  const feeTier: FeeTierValue = policy?.feeTier === 'PRO_5PCT' ? 'PRO_5PCT' : 'STANDARD_3PCT'
+  const baseFeeBps = resolveTierBaseFeeBps(feeTier)
   const effectiveFeeBps = resolveEffectivePlatformFeeBps(policy)
   if (cleanNet === 0) {
     return {
+      feeTier,
+      baseFeeBps,
       effectiveFeeBps,
       basePlatformFeeToman: 0,
       platformFeeDiscountToman: 0,
@@ -88,14 +109,16 @@ export function calculatePlatformFeeBreakdown(
     }
   }
 
-  const basePlatformFeeToman = Math.round(cleanNet * PLATFORM_FEE_RATE)
+  const basePlatformFeeToman = Math.round((cleanNet * baseFeeBps) / 10000)
   const platformFeeToman =
-    effectiveFeeBps === DEFAULT_PLATFORM_FEE_BPS
+    effectiveFeeBps === baseFeeBps
       ? basePlatformFeeToman
       : Math.round((cleanNet * effectiveFeeBps) / 10000)
   const platformFeeDiscountToman = Math.max(0, basePlatformFeeToman - platformFeeToman)
 
   return {
+    feeTier,
+    baseFeeBps,
     effectiveFeeBps,
     basePlatformFeeToman,
     platformFeeDiscountToman,
@@ -105,7 +128,7 @@ export function calculatePlatformFeeBreakdown(
 
 /**
  * Computes the net platform fee on an integer Toman amount.
- * Single-argument callers use the standard 1% rate (`100` bps).
+ * Single-argument callers use the standard 3% rate (`300` bps).
  */
 export function calculatePlatformFeeToman(
   netAmountToman: number,
@@ -115,7 +138,7 @@ export function calculatePlatformFeeToman(
 }
 
 /**
- * Computes integer-Toman gross, coupon discount, net, standard 1% fee,
+ * Computes integer-Toman gross, coupon discount, net, standard 3% (or pro 5%) base fee,
  * per-business platform fee discount, net deducted platform fee, and merchant net amounts.
  */
 export function calculatePricingBreakdown(params: {
@@ -137,6 +160,8 @@ export function calculatePricingBreakdown(params: {
     grossAmountToman: gross,
     discountAmountToman: discount,
     netAmountToman: net,
+    feeTier: feeInfo.feeTier,
+    baseFeeBps: feeInfo.baseFeeBps,
     effectiveFeeBps: feeInfo.effectiveFeeBps,
     basePlatformFeeToman: feeInfo.basePlatformFeeToman,
     platformFeeDiscountToman: feeInfo.platformFeeDiscountToman,

@@ -1,7 +1,7 @@
-# Database Design Document (`DATABASE-DESIGN.md`) — time-table.ir
+# Database Design Document (`DATABASE-DESIGN.md`) — وقت من (Vaght.Me)
 
 > **Synchronization Policy (Mandatory per `AGENTS.md` §2.7):**
-> This document is the single source of truth for the relational database architecture of `time-table.ir`.
+> This document is the single source of truth for the relational database architecture of `Vaght.Me` (**وقت من**).
 > **Every change** to `prisma/schema.prisma` (models, columns, enums, relations, constraints, or indexes) **must** update:
 > 1. `prisma/migrations/` (forward-compatible PostgreSQL migration)
 > 2. `prisma/schema.test.prisma` (via `npm run db:test:sync`)
@@ -33,7 +33,7 @@
 1. **Gregorian UTC Timestamps:** All `DateTime` columns (`startTime`, `endTime`, `startsAt`, `expiresAt`, `createdAt`, etc.) are stored in Gregorian UTC (`TIMESTAMP(3)`). Jalali dates are computed at display/input time via `src/lib/jalali/adapter.ts` (`Asia/Tehran`), except display-only `Booking.jalaliDateFa`.
 2. **Integer Currency Only:** All financial values (`priceToman`, `grossAmountToman`, `discountAmountToman`, `netAmountToman`, `basePlatformFeeToman`, `platformFeeDiscountToman`, `platformFeeToman`, `merchantNetToman`, `balanceAfterToman`) are stored as signed/unsigned integer **Tomans** — never floating point.
 3. **Immutable Append-Only Ledger:** `LedgerEntry` rows are never updated or deleted; refunds and payouts append compensating signed entries.
-4. **Configurable 1% Base Platform Commission & Fee Waivers:** Default fee rate is `100` bps (`1%`, computed via `Math.round(netAmountToman * 0.01)`). Super Admins can assign per-business overrides (`Business.platformFeeRateBps`, e.g., `0` bps = free for early-adopter businesses) with optional UTC expiration (`platformFeeExpiresAt`) and note (`platformFeeNote`). Every `Booking`, `CustomerMembership`, and `PaymentTransaction` snapshots `basePlatformFeeToman` (standard 1%), `platformFeeDiscountToman` (waiver/discount), and net `platformFeeToman` (`basePlatformFeeToman - platformFeeDiscountToman`) deducted from the merchant ledger.
+4. **Configurable 3% Standard / 5% Pro Platform Commission & Fee Waivers:** Standard fee rate is `300` bps (`3%`, `FeeTier.STANDARD_3PCT`, computed via `Math.round(netAmountToman * 0.03)`). The `FeeTier.PRO_5PCT` tier (`500` bps = `5%`) is reserved for upcoming professional features. Super Admins can assign per-business overrides (`Business.platformFeeRateBps`, e.g., `0` bps = free for early-adopter businesses) with optional UTC expiration (`platformFeeExpiresAt`) and note (`platformFeeNote`). Every `Booking`, `CustomerMembership`, and `PaymentTransaction` snapshots `basePlatformFeeToman`, `platformFeeDiscountToman` (waiver/discount), and net `platformFeeToman` deducted from the merchant ledger.
 5. **Strict Multi-Tenant Isolation & Auditability:** Every tenant resource carries `businessId` (and optionally `branchId`). Business admin/manager/staff mutations append an immutable row to `BusinessAuditLog`.
 
 ---
@@ -98,11 +98,16 @@ erDiagram
     Coupon ||--o{ Booking : "applied to"
     PaymentTransaction ||--o{ LedgerEntry : "credits/debits"
     ChatThread ||--o{ ChatMessage : "contains"
+    User ||--o{ UserBusinessList : "curates lists"
+    User ||--o{ UserActivityEvent : "generates tracking events"
+    UserBusinessList ||--o{ UserBusinessListItem : "contains"
+    Business ||--o{ UserBusinessListItem : "saved in"
+    Business ||--o{ UserActivityEvent : "tracked on"
 ```
 
 ---
 
-## 4. Schema Summary by Domain (30 Models, 25 Enums)
+## 4. Schema Summary by Domain (33 Models, 27 Enums)
 
 ### 4.1 Identity, Authentication & Referrals
 
@@ -117,7 +122,7 @@ erDiagram
 
 | Model | Purpose | Key Columns & Constraints | Relations & Delete Rules |
 |---|---|---|---|
-| `Business` | Tenant workspace & public booking page (`/{slug}`) | `id` (PK), `ownerId`, `name`, `slug` (UNIQUE), `categoryId`, `description`, `headerType` (`HeaderType`), `headerImageUrl`, `presetThemeId`, `logoUrl`, `isPublic`, `status` (`BusinessStatus`), `requiresApprovalDefault`, `allowCashPayment`, `allowOnlinePayment`, `platformFeeRateBps` (default `100` = 1%), `platformFeeExpiresAt?`, `platformFeeNote?`, `accessPasscodeHash?` (scrypt-hashed optional passcode for private pages). Indexes: `(ownerId)`, `(isPublic, status, createdAt)`, `(categoryId)` | `owner` -> `User` (`Cascade`); owns `Branch`, `BusinessMember`, `EventType`, `MembershipPlan`, `Booking`, `LedgerEntry`, `PayoutRequest`, `Coupon`, `ClientNote`, `ChatThread`, `BusinessAuditLog` |
+| `Business` | Tenant workspace & public booking page (`/{slug}`) | `id` (PK), `ownerId`, `name`, `slug` (UNIQUE), `categoryId`, `description`, `headerType` (`HeaderType`), `headerImageUrl`, `presetThemeId`, `logoUrl`, `isPublic`, `status` (`BusinessStatus`), `requiresApprovalDefault`, `allowCashPayment`, `allowOnlinePayment`, `platformFeeRateBps` (default `300` = 3%), `feeTier` (`FeeTier`, default `STANDARD_3PCT`), `platformFeeExpiresAt?`, `platformFeeNote?`, `accessPasscodeHash?`. Indexes: `(ownerId)`, `(isPublic, status, createdAt)`, `(categoryId)` | `owner` -> `User` (`Cascade`); owns `Branch`, `BusinessMember`, `EventType`, `MembershipPlan`, `Booking`, `LedgerEntry`, `PayoutRequest`, `Coupon`, `ClientNote`, `ChatThread`, `BusinessAuditLog`, `UserBusinessListItem`, `UserActivityEvent` |
 | `Branch` | Physical or virtual branch/location per business | `id` (PK), `businessId`, `name`, `city`, `neighborhood`, `address`, `latitude`, `longitude`, `phone`, `isDefault`, `isActive`. Indexes: `(businessId, isActive)`, `(city, neighborhood)` | `business` -> `Business` (`Cascade`) |
 | `BusinessMember` | Staff, operators, branch managers, admins & owners | `id` (PK), `businessId`, `branchId?`, `userId`, `role` (`BusinessMemberRole`), `displayName`, `specialtyTitle`, `bio`, `avatarUrl`, `isBookable`, `isActive`, `deactivatedAt?`, `deactivatedByMemberId?`. Constraints: `UNIQUE(businessId, userId)`. Indexes: `(businessId, isBookable, isActive)`, `(branchId)` | `business` -> `Business` (`Cascade`), `branch` -> `Branch` (`SetNull`), `user` -> `User` (`Cascade`) |
 | `BusinessInvitation` | Verified team invitations with hashed token & expiry | `id` (PK), `businessId`, `branchId?`, `phoneNumber`, `displayName`, `specialtyTitle?`, `role` (`BusinessMemberRole`, default `OPERATOR`), `isBookable`, `tokenHash` (UNIQUE), `status` (`BusinessInvitationStatus`), `invitedByMemberId?`, `acceptedByUserId?`, `expiresAt`, `acceptedAt?`, `revokedAt?`. Indexes: `(businessId, status, createdAt)`, `(phoneNumber, status)`, `(expiresAt)` | `business` -> `Business` (`Cascade`), `branch` -> `Branch` (`SetNull`), `invitedByMember` -> `BusinessMember` (`SetNull`), `acceptedByUser` -> `User` (`SetNull`) |
@@ -159,16 +164,25 @@ erDiagram
 | `SmsLog` | Provider delivery audit (`kavenegar`, `sms_ir`, `farazsms`, `ghasedak`) | `id` (PK), `phone`, `provider`, `messageType`, `status`, `providerId?`, `error?`. Index: `(phone, createdAt)` | Standalone telemetry log |
 | `BusinessAuditLog` | **Audit log of every Business Owner / Admin / Manager / Staff action** | `id` (PK), `businessId`, `branchId?`, `actorUserId?`, `actorName?`, `actorPhone?`, `actorRole`, `action`, `entityType`, `entityId?`, `summaryFa`, `metadataJson?` (`Json?`), `ipAddress?`, `createdAt`. Indexes: `(businessId, createdAt)`, `(businessId, branchId, createdAt)`, `(businessId, entityType, createdAt)`, `(actorUserId, createdAt)` | `business` -> `Business` (`Cascade`), `actorUser` -> `User` (`SetNull`) |
 
+### 4.6 Customer Favorite Lists & Activity Tracking
+
+| Model | Purpose | Key Columns & Constraints | Relations & Delete Rules |
+|---|---|---|---|
+| `UserBusinessList` | Default (`isDefault = true`) & custom favorite business lists per customer | `id` (PK), `userId`, `name`, `isDefault`, `description?`, `colorTag?`, `sortOrder`, `createdAt`, `updatedAt`. Unique: `(userId, name)`. Index: `(userId, isDefault)` | `user` -> `User` (`Cascade`); owns `UserBusinessListItem` |
+| `UserBusinessListItem` | Saved business entry in a user list (supports manual & auto-booking sync) | `id` (PK), `listId`, `businessId`, `note?`, `source` (`MANUAL` / `AUTO_BOOKING`), `lastBookedAt?`, `lastBookedServiceTitle?`, `bookingCount`, `createdAt`, `updatedAt`. Unique: `(listId, businessId)`. Indexes: `(listId, lastBookedAt)`, `(businessId)` | `list` -> `UserBusinessList` (`Cascade`), `business` -> `Business` (`Cascade`) |
+| `UserActivityEvent` | User search, click, view, list, and booking-start tracking for personalization | `id` (PK), `userId?`, `visitorId?`, `eventType` (`ActivityEventType`), `businessId?`, `query?`, `city?`, `categoryId?`, `metadataJson?`, `createdAt`. Indexes: `(userId, createdAt)`, `(visitorId, createdAt)`, `(businessId, eventType, createdAt)`, `(eventType, createdAt)` | `user` -> `User` (`SetNull`), `business` -> `Business` (`SetNull`) |
+
 ---
 
-## 5. Enumerations Reference (25 Enums)
+## 5. Enumerations Reference (27 Enums)
 
 - **Auth & Roles:** `PlatformRole` (`USER`, `SUPER_ADMIN`), `BusinessMemberRole` (`OWNER`, `ADMIN`, `BRANCH_MANAGER`, `OPERATOR`, `STAFF`), `BusinessInvitationStatus` (`PENDING`, `ACCEPTED`, `DECLINED`, `REVOKED`, `EXPIRED`)
-- **Business & Services:** `HeaderType` (`CUSTOM`, `PRESET`), `BusinessStatus` (`ACTIVE`, `SUSPENDED`), `ServiceKind` (`APPOINTMENT`, `GROUP_CLASS`, `GYM_PASS`), `IntakeFieldType` (`TEXT`, `TEXTAREA`, `NUMBER`, `SELECT`, `MULTI_SELECT`, `CHECKBOX`, `JALALI_DATE`, `FILE`)
+- **Business & Services:** `HeaderType` (`CUSTOM`, `PRESET`), `BusinessStatus` (`ACTIVE`, `SUSPENDED`), `ServiceKind` (`APPOINTMENT`, `GROUP_CLASS`, `GYM_PASS`), `IntakeFieldType` (`TEXT`, `TEXTAREA`, `NUMBER`, `SELECT`, `MULTI_SELECT`, `CHECKBOX`, `JALALI_DATE`, `FILE`), `FeeTier` (`STANDARD_3PCT`, `PRO_5PCT`)
 - **Memberships:** `BillingCycle` (`MONTHLY`, `QUARTERLY`, `SESSION_PACK`), `MembershipStatus` (`ACTIVE`, `EXPIRED`, `CANCELLED`)
 - **Bookings & Channels:** `SourceChannel` (`WEB`, `MOBILE_ANDROID`, `MOBILE_IOS`, `TELEGRAM`, `INSTAGRAM`), `RescheduleStatus` (`PENDING`, `APPROVED`, `DECLINED`)
-- **Payments, Ledger & Rewards:** `PaymentMethod` (`ONLINE`, `CASH`, `MEMBERSHIP`, `FREE`), `PaymentStatus` (`UNPAID`, `PAID`, `REFUNDED`, `SETTLED_CASH`), `PaymentGateway` (`ZARINPAL`, `IDPAY`, `CASH`), `TransactionStatus` (`INITIATED`, `VERIFIED`, `FAILED`, `REFUNDED`), `LedgerEntryType` (`MERCHANT_CREDIT`, `PLATFORM_FEE_1PCT`, `CASH_FEE_OWED`, `PAYOUT_DEBIT`, `REFUND_DEBIT`, `REFERRAL_BONUS`), `PayoutStatus` (`PENDING`, `PROCESSING`, `PAID`, `REJECTED`), `CouponDiscountType` (`PERCENT`, `FIXED`), `RewardTrigger` (`SIGNUP`, `FIRST_PAID_BOOKING`), `RewardType` (`WALLET_CREDIT`, `PREMIUM_DAYS`, `FEE_WAIVER`), `RewardStatus` (`PENDING`, `GRANTED`)
+- **Payments, Ledger & Rewards:** `PaymentMethod` (`ONLINE`, `CASH`, `MEMBERSHIP`, `FREE`), `PaymentStatus` (`UNPAID`, `PAID`, `REFUNDED`, `SETTLED_CASH`), `PaymentGateway` (`ZARINPAL`, `IDPAY`, `CASH`), `TransactionStatus` (`INITIATED`, `VERIFIED`, `FAILED`, `REFUNDED`), `LedgerEntryType` (`MERCHANT_CREDIT`, `PLATFORM_FEE_1PCT` *[legacy enum key kept for ledger immutability]*, `CASH_FEE_OWED`, `PAYOUT_DEBIT`, `REFUND_DEBIT`, `REFERRAL_BONUS`), `PayoutStatus` (`PENDING`, `PROCESSING`, `PAID`, `REJECTED`), `CouponDiscountType` (`PERCENT`, `FIXED`), `RewardTrigger` (`SIGNUP`, `FIRST_PAID_BOOKING`), `RewardType` (`WALLET_CREDIT`, `PREMIUM_DAYS`, `FEE_WAIVER`), `RewardStatus` (`PENDING`, `GRANTED`)
 - **CRM, Chat & Notifications:** `NoteVisibility` (`AUTHOR_ONLY`, `BUSINESS_STAFF`), `ChatSenderType` (`CUSTOMER`, `STAFF`, `SYSTEM`), `NotificationChannel` (`SMS`, `PUSH`, `TELEGRAM`, `IN_APP`, `EMAIL`), `OutboxStatus` (`PENDING`, `SENT`, `FAILED`)
+- **Discovery & Analytics:** `ActivityEventType` (`SEARCH`, `BUSINESS_CLICK`, `BUSINESS_VIEW`, `LIST_ADD`, `LIST_REMOVE`, `BOOKING_INITIATED`)
 
 ---
 

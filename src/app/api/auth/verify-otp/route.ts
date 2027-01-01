@@ -21,6 +21,7 @@ import {
   findUserByPhoneInMemory,
 } from '@/lib/auth/user-store';
 import { applyReferralCode } from '@/lib/finance/repository';
+import { listBusinessIdsForUser } from '@/lib/tenants/repository';
 
 function normalizePhone(phone: string): string {
   return normalizeDigits(phone).replace(/^0/, '+98 ').replace(/\s/g, '');
@@ -269,10 +270,19 @@ export async function POST(req: NextRequest) {
       };
     }
 
+    let redirectTo = '/account';
+    if (user.platformRole === 'SUPER_ADMIN') {
+      redirectTo = '/admin';
+    } else {
+      const bizIds = await listBusinessIdsForUser(user.id).catch(() => []);
+      if (bizIds.length > 0) redirectTo = '/dashboard';
+    }
+
     return NextResponse.json(
       {
         success: true,
         message: 'ورود با موفقیت انجام شد.',
+        redirectTo,
         user: {
           id: user.id,
           phoneNumber: user.phoneNumber,
