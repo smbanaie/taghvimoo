@@ -11,7 +11,10 @@ env:
   NEXTAUTH_SECRET: ${{ secrets.NEXTAUTH_SECRET }}
   SMS_PROVIDER: ${{ secrets.SMS_PROVIDER }}
   KAVENEGAR_API_KEY: ${{ secrets.KAVENEGAR_API_KEY }}
-  NODE_ENV: production
+  # NOTE: NODE_ENV is intentionally NOT set globally. With NODE_ENV=production
+  # npm treats devDependencies as omitted, so `npm ci` skips eslint, typescript
+  # and the prisma CLI, breaking lint/type-check/migrate jobs. Set it per-step
+  # only where production mode is actually required.
 
 jobs:
   # -------------------------------------------------
@@ -31,6 +34,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Generate Prisma client
+        run: npx prisma generate
+
       - name: Lint
         run: npm run lint --if-present
 
@@ -43,6 +49,12 @@ jobs:
   e2e-tests:
     runs-on: ubuntu-latest
     needs: lint-and-type
+    env:
+      # Non-production test values so bot webhook specs (P4-1b / P4-2b) run
+      # instead of being skipped and signature/dedupe paths are covered.
+      TELEGRAM_WEBHOOK_SECRET: ci-telegram-webhook-secret-token
+      INSTAGRAM_VERIFY_TOKEN: ci-instagram-verify-token
+      INSTAGRAM_APP_SECRET: ci-instagram-app-secret
     steps:
       - uses: actions/checkout@v4
 
@@ -146,6 +158,7 @@ jobs:
       - name: Run production migrations
         run: npx prisma migrate deploy
         env:
+          NODE_ENV: production
           DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
 
   # -------------------------------------------------

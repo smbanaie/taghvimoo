@@ -22,7 +22,6 @@ This directory documents significant architectural, security, data-modeling, and
 | [0014](./0014-centralized-rbac-operator-role-and-invitations.md) | Centralized RBAC Capability Matrix, `OPERATOR` Role & Verified Invitations | Accepted | 2026-12-31 |
 | [0015](./0015-branch-audit-resource-locks-and-bot-state.md) | Branch-Scoped Audit Logs, Resource-Level Booking Locks & Persistent Bot State | Accepted | 2026-12-31 |
 | [0016](./0016-vertical-workflows-and-demo-seed.md) | Vertical Workflows, Holiday Overrides & Preview Demo Seed | Accepted | 2027-01-01 |
-| [0016](./0016-vertical-workflows-and-demo-seed.md) | Vertical Workflows, Holiday Overrides & Preview Demo Seed | Accepted | 2027-01-01 |
 
 ---
 

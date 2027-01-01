@@ -4,6 +4,7 @@
 // 2) P4-1 Telegram Bot Webhook (/start, /book, /link, inline approve) + Telegram Mini App (/tg)
 // 3) P4-2 Instagram DM Booking Bot Webhook (GET verification, referral bio link, DM booking)
 // 4) P4-3 Distributed Rate Limiter (rateLimitAsync) + Concurrent Booking Slot Mutex Lock
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import { test, expect } from '@playwright/test'
 import { signInViaApi, uniquePhone } from './auth-helpers'
@@ -99,6 +100,9 @@ test.describe('Phase P4 — OTP-Free Test Login, Telegram/Instagram Bots & Slot 
     await tgSlot.click()
     await page.fill('[data-testid="tg-name-input"]', 'کاربر مینی‌اپ تلگرام')
     await page.fill('[data-testid="tg-phone-input"]', '09123456788')
+    // Pick in-person cash payment so the mini app shows the confirmation state
+    // instead of redirecting to the online payment gateway page.
+    await page.click('[data-testid="tg-pay-cash"]')
     const bookResPromise = page.waitForResponse('**/api/bookings')
     await page.click('[data-testid="tg-submit-btn"]')
     const bookRes = await bookResPromise
@@ -117,6 +121,16 @@ test.describe('Phase P4 — OTP-Free Test Login, Telegram/Instagram Bots & Slot 
     const baseUpdateId = (Date.now() % 500_000_000) * 10
     const tgBookDate = pickUniqueOpenYmd(1)
     const tgHeaders = { 'x-telegram-bot-api-secret-token': tgSecret }
+
+    // Wrong secret token must be rejected with 403
+    const wrongSecretRes = await page.request.post('/api/v1/bots/telegram/webhook', {
+      headers: { 'x-telegram-bot-api-secret-token': `${tgSecret}-wrong` },
+      data: {
+        update_id: baseUpdateId,
+        message: { message_id: 99, chat: { id: 88001122 }, text: '/start barbershop-farsi' },
+      },
+    })
+    expect(wrongSecretRes.status()).toBe(403)
 
     const startRes = await page.request.post('/api/v1/bots/telegram/webhook', {
       headers: tgHeaders,
@@ -163,6 +177,23 @@ test.describe('Phase P4 — OTP-Free Test Login, Telegram/Instagram Bots & Slot 
     })
     expect((await takeover.json()).reply.text).not.toContain('با موفقیت')
 
+    // Owner signs in and creates a dedicated approval-required business whose
+    // seeded default service has no required intake form (bot-bookable).
+    await signInViaApi(page, uniquePhone('tgowner'))
+    const bizRes = await page.request.post('/api/v1/businesses', {
+      data: {
+        name: 'کلینیک تایید تلگرام',
+        slug: `tg-approve-${Date.now().toString().slice(-6)}`,
+        categoryId: 'clinic',
+        city: 'تهران',
+        isPublic: true,
+        requiresApprovalDefault: true,
+      },
+    })
+    expect(bizRes.ok()).toBe(true)
+    const { business } = await bizRes.json()
+    const botSlug: string = business.slug
+
     // Valid /book + one-time code link + approve + audit event
     const botBookRes = await page.request.post('/api/v1/bots/telegram/webhook', {
       headers: tgHeaders,
@@ -171,14 +202,15 @@ test.describe('Phase P4 — OTP-Free Test Login, Telegram/Instagram Bots & Slot 
         message: {
           message_id: 4,
           chat: { id: 88001122 },
-          text: `/book sepahram-data ${tgBookDate} 10:00 09123456788`,
+          text: `/book ${botSlug} ${tgBookDate} 10:00 09123456788`,
         },
       },
     })
-    const telegramBookingId: string = (await botBookRes.json()).reply.bookingId
+    const bookingReply = (await botBookRes.json()).reply
+    const telegramBookingId: string = bookingReply.bookingId
     expect(telegramBookingId).toBeTruthy()
+    expect(bookingReply.text).toContain('در انتظار تایید')
 
-    await signInViaApi(page, '09127778899')
     const codeRes = await page.request.post('/api/v1/bots/telegram/link')
     expect(codeRes.ok()).toBe(true)
     const { linkCode } = (await codeRes.json()) as { linkCode: string }
@@ -211,11 +243,8 @@ test.describe('Phase P4 — OTP-Free Test Login, Telegram/Instagram Bots & Slot 
     })
     expect((await approveRes.json()).reply.text).toContain('تایید و قطعی شد')
 
-    const bizList = await (await page.request.get('/api/v1/businesses')).json()
-    const sepahram = bizList.businesses.find((b: { slug: string }) => b.slug === 'sepahram-data')
-    expect(sepahram).toBeTruthy()
     const auditJson = await (
-      await page.request.get(`/api/v1/audit-logs?businessId=${sepahram.id}`)
+      await page.request.get(`/api/v1/audit-logs?businessId=${business.id}`)
     ).json()
     expect(
       auditJson.logs.some(
@@ -280,15 +309,32 @@ test.describe('Phase P4 — OTP-Free Test Login, Telegram/Instagram Bots & Slot 
         },
       ],
     }
-    const dmRes = await page.request.post('/api/v1/bots/instagram/webhook', {
+    // Unsigned webhook must be rejected with 403 when INSTAGRAM_APP_SECRET is configured
+    const unsignedRes = await page.request.post('/api/v1/bots/instagram/webhook', {
       data: payload,
+    })
+    expect(unsignedRes.status()).toBe(403)
+
+    // Signed webhook payload (Meta x-hub-signature-256 HMAC-SHA256 of raw body)
+    const rawBody = JSON.stringify(payload)
+    const igHeaders = {
+      'content-type': 'application/json',
+      'x-hub-signature-256': `sha256=${crypto
+        .createHmac('sha256', igAppSecret)
+        .update(rawBody)
+        .digest('hex')}`,
+    }
+    const dmRes = await page.request.post('/api/v1/bots/instagram/webhook', {
+      headers: igHeaders,
+      data: rawBody,
     })
     expect(dmRes.ok()).toBe(true)
     expect((await dmRes.json()).replies).toHaveLength(1)
 
     // Duplicate mid retry must be ignored (0 replies)
     const dmRetryRes = await page.request.post('/api/v1/bots/instagram/webhook', {
-      data: payload,
+      headers: igHeaders,
+      data: rawBody,
     })
     expect(dmRetryRes.ok()).toBe(true)
     expect((await dmRetryRes.json()).replies).toHaveLength(0)
