@@ -332,7 +332,10 @@ export default function FinanceDashboardPage() {
               )}
             </form>
 
-            <div className="table-shell overflow-x-auto h-fit">
+            <div className="table-shell h-fit overflow-x-auto">
+              <p className="border-b border-slate-100 bg-slate-50/70 px-5 py-1.5 text-[11px] text-slate-500 lg:hidden">
+                ← برای مشاهدهٔ همهٔ ستون‌ها، جدول را به چپ بکشید.
+              </p>
               <table className="w-full">
                 <thead className="table-head">
                   <tr>

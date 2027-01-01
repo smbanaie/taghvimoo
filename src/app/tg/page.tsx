@@ -540,11 +540,20 @@ export default function TelegramMiniAppPage() {
                 >
                   {filteredServices.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.titleFa} ({toPersianDigits(String(s.durationMinutes || 30))} دقیقه ·{' '}
-                      {formatToman(s.priceToman)})
+                      {s.titleFa}
                     </option>
                   ))}
                 </select>
+                {selectedService && (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600 tabular-nums">
+                    <span>
+                      مدت: {toPersianDigits(String(selectedService.durationMinutes || 30))} دقیقه
+                    </span>
+                    <span className="font-bold text-slate-900">
+                      {formatToman(selectedService.priceToman)}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 

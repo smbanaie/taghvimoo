@@ -267,7 +267,7 @@ export default function ReportsDashboardPage() {
 
       {selectedBusinessId && (
         <div className="surface space-y-4 p-5">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <div>
               <label className="field-label">شعبه</label>
               <select
@@ -298,7 +298,7 @@ export default function ReportsDashboardPage() {
                 ))}
               </select>
             </div>
-            <div className="flex items-end">
+            <div className="flex items-end sm:col-span-2 lg:col-span-1">
               <button
                 type="button"
                 onClick={() => setShowDateFilters((v) => !v)}
@@ -360,7 +360,7 @@ export default function ReportsDashboardPage() {
               </div>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-4">
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
                 <div className="flex items-center justify-between text-xs text-slate-500">
                   <span>ثبت‌نام مشتریان جدید</span>
@@ -453,6 +453,9 @@ export default function ReportsDashboardPage() {
             <MonthlyTrendChart months={monthlyReport.months} />
           </div>
 
+          <p className="px-1 text-[11px] text-slate-500 lg:hidden">
+            ← برای مشاهدهٔ همهٔ ستون‌ها، جدول را به چپ بکشید.
+          </p>
           <div className="table-shell overflow-x-auto">
             <table className="w-full">
               <thead className="table-head">
@@ -521,7 +524,7 @@ export default function ReportsDashboardPage() {
 
       {report && (
         <>
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             <div className="surface p-5">
               <p className="text-xs text-slate-500">نوبت‌های فعال</p>
               <p className="mt-2 text-2xl font-bold tabular-nums">

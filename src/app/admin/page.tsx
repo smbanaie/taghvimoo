@@ -521,7 +521,7 @@ export default function SuperAdminPage() {
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
               <div className="surface p-5">
                 <p className="text-xs text-slate-500">کل کسب‌وکارها</p>
                 <p className="mt-2 text-2xl font-bold tabular-nums">
@@ -640,6 +640,9 @@ export default function SuperAdminPage() {
               </form>
             </section>
 
+            <p className="px-1 text-[11px] text-slate-500 lg:hidden">
+              ← برای مشاهدهٔ همهٔ ستون‌ها و مدیریت کارمزد، جدول را به چپ بکشید.
+            </p>
             <div className="table-shell overflow-x-auto">
               <table className="w-full">
                 <thead className="table-head">
@@ -909,6 +912,9 @@ export default function SuperAdminPage() {
                 <div className="border-b border-slate-100 px-5 py-4">
                   <h2 className="text-sm font-bold text-slate-900">صف تایید تسویه‌های شبا</h2>
                 </div>
+                <p className="border-b border-slate-100 bg-slate-50/70 px-5 py-1.5 text-[11px] text-slate-500 lg:hidden">
+                  ← برای مشاهدهٔ همهٔ ستون‌ها و دکمه‌های تایید، جدول را به چپ بکشید.
+                </p>
                 <table className="w-full">
                   <thead className="table-head">
                     <tr>
@@ -1008,7 +1014,7 @@ export default function SuperAdminPage() {
                       </a>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3 border-b border-slate-100 bg-slate-50/50 p-4 md:grid-cols-6">
+                    <div className="grid grid-cols-2 gap-3 border-b border-slate-100 bg-slate-50/50 p-4 sm:grid-cols-3 lg:grid-cols-6">
                       <div>
                         <p className="text-[11px] text-slate-500">کل کاربران ثبت‌نام‌شده</p>
                         <p className="mt-1 text-lg font-bold text-slate-900 tabular-nums">

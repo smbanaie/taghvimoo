@@ -272,6 +272,9 @@ export default function DashboardPage() {
             مشاهدهٔ همه
           </a>
         </div>
+        <p className="border-b border-slate-100 bg-slate-50/70 px-5 py-1.5 text-[11px] text-slate-500 lg:hidden">
+          ← برای مشاهدهٔ همهٔ ستون‌ها، جدول را به چپ بکشید.
+        </p>
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead className="table-head">

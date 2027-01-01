@@ -21,6 +21,7 @@ import {
   LayoutGrid,
   LogOut,
   MapPin,
+  Menu,
   MessageSquareText,
   NotebookPen,
   Plus,
@@ -29,6 +30,7 @@ import {
   User,
   Users,
   Wallet,
+  X,
 } from 'lucide-react'
 import { fetchCurrentSession, logoutClient } from '@/lib/auth/session-client'
 import { canAccessDashboardRoute } from '@/lib/auth/capabilities'
@@ -117,6 +119,11 @@ function DashboardShell({
   const router = useRouter()
   const { businesses, activeBusiness, myRole, loadingWorkspaces } = useWorkspace()
   const [copiedSlug, setCopiedSlug] = useState(false)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+
+  useEffect(() => {
+    setDrawerOpen(false)
+  }, [pathname])
 
   const handleLogout = async () => {
     await logoutClient()
@@ -176,47 +183,154 @@ function DashboardShell({
 
   return (
     <div className="min-h-screen bg-[#FAFAF8] text-right text-slate-900 rtl">
-      {/* Mobile top bar */}
-      <div className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/90 backdrop-blur md:hidden">
-        <div className="flex h-14 items-center justify-between gap-2 px-4">
-          <a href="/" className="flex shrink-0 items-center gap-2">
-            <span className="grid h-8 w-8 place-items-center rounded-lg bg-primary text-xs font-bold text-white">
-              ت
-            </span>
-            <span className="hidden text-sm font-bold sm:inline">
-              time-table<span className="text-primary">.ir</span>
-            </span>
-          </a>
-          <div className="flex items-center gap-2">
+      {/* Mobile & Tablet top bar */}
+      <div className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/95 backdrop-blur lg:hidden">
+        <div className="flex h-14 items-center justify-between gap-2 px-3 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="باز کردن منو"
+              aria-expanded={drawerOpen}
+              data-testid="mobile-nav-open-btn"
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-50"
+            >
+              <Menu className="h-5 w-5" aria-hidden />
+            </button>
+            <a href="/" className="flex shrink-0 items-center gap-2">
+              <span className="grid h-8 w-8 place-items-center rounded-lg bg-primary text-xs font-bold text-white">
+                ت
+              </span>
+              <span className="hidden text-sm font-bold sm:inline">
+                time-table<span className="text-primary">.ir</span>
+              </span>
+            </a>
+          </div>
+          <div className="flex min-w-0 items-center gap-2">
             <WorkspaceSwitcher compact />
             <button
               type="button"
               onClick={handleLogout}
-              className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
+              className="hidden h-9 items-center rounded-lg px-2.5 text-xs font-medium text-red-600 hover:bg-red-50 sm:inline-flex"
             >
               خروج
             </button>
           </div>
         </div>
-        <nav className="flex gap-1 overflow-x-auto px-2 pb-2">
-          {navItems.map((item) => (
-            <a
-              key={item.href}
-              href={item.href}
-              className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium ${
-                isActive(item.href)
-                  ? 'bg-primary/10 text-primary'
-                  : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              {item.label}
-            </a>
-          ))}
-        </nav>
       </div>
 
+      {/* Mobile & Tablet Slide-in Drawer */}
+      {drawerOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="منوی داشبورد">
+          <div
+            className="absolute inset-0 bg-slate-950/40 backdrop-blur-[1px]"
+            onClick={() => setDrawerOpen(false)}
+          />
+          <aside className="relative flex h-full w-[min(19rem,86vw)] flex-col bg-white shadow-2xl">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-100 p-4">
+              <a href="/" className="flex items-center gap-2.5">
+                <span className="grid h-9 w-9 place-items-center rounded-xl bg-primary text-sm font-bold text-white">
+                  ت
+                </span>
+                <span className="text-base font-bold">
+                  time-table<span className="text-primary">.ir</span>
+                </span>
+              </a>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                aria-label="بستن منو"
+                data-testid="mobile-nav-close-btn"
+                className="grid h-9 w-9 place-items-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
+              >
+                <X className="h-5 w-5" aria-hidden />
+              </button>
+            </div>
+
+            <div className="space-y-2 border-b border-slate-100 p-4">
+              <WorkspaceSwitcher />
+              <p className="truncate text-[11px] text-slate-500">
+                {session.name || <bdi>{session.phoneNumber}</bdi>}
+              </p>
+            </div>
+
+            <nav className="flex-1 space-y-1 overflow-y-auto p-3">
+              {navItems.map((item) => (
+                <a
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setDrawerOpen(false)}
+                  aria-current={isActive(item.href) ? 'page' : undefined}
+                  className={`flex min-h-[44px] items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
+                    isActive(item.href)
+                      ? 'bg-primary/10 text-primary'
+                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <NavIcon name={item.icon} />
+                  {item.label}
+                </a>
+              ))}
+            </nav>
+
+            <div className="space-y-2 border-t border-slate-100 p-3">
+              <a
+                href="/onboarding"
+                onClick={() => setDrawerOpen(false)}
+                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-primary px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-primary/90"
+              >
+                <Plus className="h-4 w-4" aria-hidden />
+                راه‌اندازی کسب‌وکار جدید
+              </a>
+              {activeBusiness?.slug ? (
+                <div className="flex items-center gap-1.5">
+                  <a
+                    href={`/${encodeURIComponent(activeBusiness.slug)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex min-h-[40px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+                    <span className="truncate">صفحهٔ رزرو عمومی</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={handleCopyStorefrontLink}
+                    title="کپی لینک صفحهٔ رزرو"
+                    aria-label="کپی لینک صفحهٔ رزرو"
+                    className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-primary"
+                  >
+                    {copiedSlug ? (
+                      <Check className="h-4 w-4 text-emerald-600" aria-hidden />
+                    ) : (
+                      <Copy className="h-4 w-4" aria-hidden />
+                    )}
+                  </button>
+                </div>
+              ) : (
+                <a
+                  href="/book/demo"
+                  onClick={() => setDrawerOpen(false)}
+                  className="flex min-h-[40px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                >
+                  مشاهدهٔ صفحهٔ رزرو نمونه
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-red-600 transition hover:bg-red-50"
+              >
+                <LogOut className="h-5 w-5" aria-hidden />
+                خروج
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
       <div className="flex min-h-screen">
-        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-l border-slate-200/80 bg-white md:flex">
+        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-l border-slate-200/80 bg-white lg:flex">
           <div className="space-y-3 border-b border-slate-100 p-4">
             <a href="/" className="flex items-center gap-2.5">
               <span className="grid h-9 w-9 place-items-center rounded-xl bg-primary text-sm font-bold text-white">

@@ -1349,7 +1349,11 @@ export default function MyBookingsPage() {
 
       {/* VIEW: LIST */}
       {viewMode === 'list' && (
-        <div className="table-shell overflow-x-auto">
+        <div className="space-y-1.5">
+          <p className="px-1 text-[11px] text-slate-500 lg:hidden">
+            ← برای مشاهدهٔ همهٔ ستون‌ها و دکمه‌های عملیات، جدول را به چپ بکشید.
+          </p>
+          <div className="table-shell overflow-x-auto">
           <table className="w-full">
             <thead className="table-head">
               <tr>
@@ -1472,6 +1476,7 @@ export default function MyBookingsPage() {
               )}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </div>

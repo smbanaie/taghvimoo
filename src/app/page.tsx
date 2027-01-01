@@ -31,17 +31,17 @@ export default async function HomePage() {
             </span>
           </a>
 
-          <nav className="hidden items-center gap-7 text-sm font-medium text-slate-600 md:flex">
-            <a href="#marketplace" className="transition hover:text-slate-900">
+          <nav className="hidden items-center gap-7 text-sm font-medium text-slate-600 lg:flex">
+            <a href="#marketplace" className="whitespace-nowrap transition hover:text-slate-900">
               جستجوی مراکز
             </a>
-            <a href="#features" className="transition hover:text-slate-900">
+            <a href="#features" className="whitespace-nowrap transition hover:text-slate-900">
               امکانات پلتفرم
             </a>
-            <a href="/book/demo" className="transition hover:text-slate-900">
+            <a href="/book/demo" className="whitespace-nowrap transition hover:text-slate-900">
               رزرو دمو
             </a>
-            <a href="/account" className="transition hover:text-slate-900">
+            <a href="/account" className="whitespace-nowrap transition hover:text-slate-900">
               نوبت‌های من
             </a>
           </nav>
@@ -246,7 +246,7 @@ export default async function HomePage() {
             <Clock className="h-4 w-4 text-primary" aria-hidden />
             <span>time-table.ir — سامانه هوشمند زمان‌بندی و نوبت‌دهی فارسی</span>
           </div>
-          <div className="flex items-center gap-6">
+          <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
             <a href="/book/demo" className="hover:text-slate-900">
               رزرو دمو
             </a>

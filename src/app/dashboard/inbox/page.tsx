@@ -3,7 +3,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { History, Inbox, Search } from 'lucide-react'
+import { ArrowRight, History, Inbox, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ChatThreadPanel } from '@/components/chat/thread-panel'
 import { toPersianDigits } from '@/lib/jalali/adapter'
@@ -39,6 +39,7 @@ export default function InboxPage() {
       : businesses[0]?.id || ''
   const [threads, setThreads] = useState<ThreadItem[]>([])
   const [selectedThreadId, setSelectedThreadId] = useState('')
+  const [mobileShowThread, setMobileShowThread] = useState(false)
   const [search, setSearch] = useState('')
   const loading = loadingWorkspaces
   const [error, setError] = useState<string | null>(null)
@@ -66,6 +67,7 @@ export default function InboxPage() {
 
   useEffect(() => {
     setSelectedThreadId('')
+    setMobileShowThread(false)
     setThreads([])
     if (selectedBusinessId) {
       void loadThreads(selectedBusinessId, '')
@@ -108,6 +110,7 @@ export default function InboxPage() {
               onChange={(e) => {
                 setActiveBusinessId(e.target.value)
                 setSelectedThreadId('')
+                setMobileShowThread(false)
               }}
               className="field max-w-xs"
               data-testid="inbox-business-select"
@@ -134,7 +137,11 @@ export default function InboxPage() {
         </div>
       ) : (
         <div className="grid gap-5 lg:grid-cols-[22rem_1fr]">
-          <div className="surface flex h-[34rem] flex-col overflow-hidden">
+          <div
+            className={`surface flex h-[34rem] flex-col overflow-hidden ${
+              mobileShowThread ? 'hidden lg:flex' : 'flex'
+            }`}
+          >
             <form
               onSubmit={(e) => {
                 e.preventDefault()
@@ -162,7 +169,10 @@ export default function InboxPage() {
                   <button
                     key={thread.id}
                     type="button"
-                    onClick={() => setSelectedThreadId(thread.id)}
+                    onClick={() => {
+                      setSelectedThreadId(thread.id)
+                      setMobileShowThread(true)
+                    }}
                     className={`flex w-full flex-col gap-1 border-b border-slate-100 px-4 py-3 text-start transition hover:bg-slate-50 ${
                       selectedThreadId === thread.id ? 'bg-primary/5' : ''
                     }`}
@@ -196,17 +206,29 @@ export default function InboxPage() {
             </div>
           </div>
 
-          {selectedThreadId ? (
-            <ChatThreadPanel
-              threadId={selectedThreadId}
-              viewer="staff"
-              onActivity={() => loadThreads(selectedBusinessId, search)}
-            />
-          ) : (
-            <div className="surface grid h-[34rem] place-items-center p-8 text-center text-sm text-slate-500">
-              {fa.chat.selectThread}
-            </div>
-          )}
+          <div className={mobileShowThread ? 'block' : 'hidden lg:block'}>
+            {mobileShowThread && (
+              <button
+                type="button"
+                onClick={() => setMobileShowThread(false)}
+                className="mb-3 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 lg:hidden"
+              >
+                <ArrowRight className="h-4 w-4" aria-hidden />
+                بازگشت به فهرست گفتگوها
+              </button>
+            )}
+            {selectedThreadId ? (
+              <ChatThreadPanel
+                threadId={selectedThreadId}
+                viewer="staff"
+                onActivity={() => loadThreads(selectedBusinessId, search)}
+              />
+            ) : (
+              <div className="surface grid h-[34rem] place-items-center p-8 text-center text-sm text-slate-500">
+                {fa.chat.selectThread}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

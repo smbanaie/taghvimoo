@@ -56,8 +56,8 @@ export function MarketplaceSearch({ initialBusinesses }: MarketplaceSearchProps)
         data-testid="marketplace-search-form"
         className="rounded-2xl border border-slate-200/90 bg-white p-3 shadow-[0_12px_36px_-24px_rgba(15,23,42,0.22)] sm:p-4"
       >
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,0.8fr)_minmax(0,0.9fr)_auto]">
-          <div className="relative flex items-center">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,0.8fr)_minmax(0,0.9fr)_auto]">
+          <div className="relative flex items-center sm:col-span-2 lg:col-span-1">
             <Search
               className="pointer-events-none absolute right-3.5 h-4 w-4 text-slate-400"
               aria-hidden
@@ -124,7 +124,7 @@ export function MarketplaceSearch({ initialBusinesses }: MarketplaceSearchProps)
             type="submit"
             disabled={loading}
             data-testid="marketplace-search-btn"
-            className="h-12 whitespace-nowrap rounded-xl bg-primary px-6 text-sm font-semibold text-white transition hover:bg-primary/90 disabled:opacity-60"
+            className="h-12 whitespace-nowrap rounded-xl bg-primary px-6 text-sm font-semibold text-white transition hover:bg-primary/90 disabled:opacity-60 sm:col-span-2 lg:col-span-1"
           >
             {loading ? 'در حال جستجو...' : fa.marketplace.searchButton}
           </button>
